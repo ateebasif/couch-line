@@ -2,6 +2,8 @@
 
 Watch Stremio, YouTube and Netflix in sync with friends, with chat and voice. A desktop app for Mac and Windows, plus a Chrome extension for Netflix.
 
+**Just want to use it?** Follow **[INSTALL.md](INSTALL.md)**: download links and click-by-click setup for Windows, Mac and Chrome.
+
 - **One window.** The video plays inside the app. Chat, people and voice sit in a side panel you can hide (`C`) or drag to resize.
 - **Host a room.** Your app runs the room and gives you an invite link (free Cloudflare tunnel, no account or router setup).
 - **Stremio.** Paste a stream link. With **Stream from my computer** on, friends watch from your Stremio through the room, so they don't need Stremio, add-ons or a debrid account. Stremio's own server converts formats the built-in player can't handle (MKV, AC3/DTS audio).
@@ -77,14 +79,23 @@ The extension shares one connection to the room between the popup, the player ta
 ## Build installers
 
 ```bash
-npm run dist:mac      # dist.noindex/Couchline-<ver>-arm64.dmg (uses Homebrew's yt-dlp, cloudflared and mpv)
-npm run fetch:win     # downloads mpv.exe, yt-dlp.exe and cloudflared.exe into vendor/win32-x64
-npm run dist:win      # dist.noindex/Couchline-Setup-<ver>.exe (everything bundled)
+npm run fetch:mac && npm run dist:mac   # dist.noindex/Couchline-Mac.dmg (bundles yt-dlp and cloudflared)
+npm run fetch:win && npm run dist:win   # dist.noindex/Couchline-Windows-Setup.exe (bundles mpv, yt-dlp and cloudflared)
+npm run dist:ext                        # dist.noindex/Couchline-Extension.zip
 ```
 
-The builds are unsigned:
-- **Windows:** the first run shows "Windows protected your PC". Click *More info → Run anyway*.
-- **Mac:** right-click the app and choose *Open* the first time.
+### Publishing a release
+
+Push a version tag and GitHub Actions ([release.yml](.github/workflows/release.yml)) builds all three on Windows, Mac and Linux runners, runs the tests, and publishes a GitHub Release. The links in [INSTALL.md](INSTALL.md) always point to the latest release.
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+Bump `version` in `package.json` and `extension/manifest.json` first (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
+
+The builds are unsigned, so Windows and Mac warn on first launch; [INSTALL.md](INSTALL.md) walks friends through it.
 
 ## Tests
 

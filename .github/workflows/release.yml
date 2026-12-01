@@ -1,0 +1,103 @@
+name: Release
+
+# Push a version tag (e.g. v0.2.0) and this builds the Windows installer,
+# the Mac app and the Chrome extension zip, then publishes them as a
+# GitHub Release that friends can download from.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Unit and room tests on Windows
+        run: npm test
+      - run: npm run fetch:win
+      - run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist.noindex/Couchline-Windows-Setup.exe
+          if-no-files-found: error
+
+  mac:
+    name: Mac app (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run fetch:mac
+      - run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: dist.noindex/Couchline-Mac.dmg
+          if-no-files-found: error
+
+  extension:
+    name: Chrome extension zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run dist:ext
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension
+          path: dist.noindex/Couchline-Extension.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [windows, mac, extension]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release notes
+        run: |
+          repo="${{ github.server_url }}/${{ github.repository }}"
+          cat > notes.md <<EOF
+          ## Download
+
+          | You have | Download |
+          |---|---|
+          | **Windows** | \`Couchline-Windows-Setup.exe\` |
+          | **Mac (M1 or newer)** | \`Couchline-Mac.dmg\` |
+          | **Just Chrome** (no app) | \`Couchline-Extension.zip\` |
+
+          Click-by-click setup: **[INSTALL.md]($repo/blob/main/INSTALL.md)**
+
+          The app isn't signed, so Windows and Mac show a warning the first time. INSTALL.md shows how to get past it.
+          EOF
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          body_path: notes.md
+          fail_on_unmatched_files: true

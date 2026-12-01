@@ -5,7 +5,7 @@ node_modules/
 dist/
 dist.noindex/
 
-# Downloaded helper binaries for the Windows build (npm run fetch:win)
+# Helper binaries downloaded at build time (npm run fetch:win / fetch:mac)
 vendor/*
 !vendor/README.md
 

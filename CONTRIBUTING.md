@@ -85,9 +85,9 @@ The commit-msg hook rejects messages that don't follow this, and CI checks every
 
 1. `git checkout develop && git checkout -b release/0.2.0`
 2. Bump `version` in `package.json` and `extension/manifest.json`, then update `TEST-REPORT.md`.
-3. PR `release/0.2.0` → `main`. After it's merged, tag it: `git tag v0.2.0 && git push --tags`.
+3. PR `release/0.2.0` → `main`. After it's merged, tag it: `git tag v0.2.0 && git push origin v0.2.0`.
 4. Merge `main` back into `develop`.
-5. Build the installers (`npm run dist:mac`, `npm run dist:win`) and zip the `extension/` folder, then attach all three to the GitHub Release for the tag.
+5. The tag push runs [release.yml](.github/workflows/release.yml), which builds the Windows installer, the Mac app and the extension zip and publishes them as a GitHub Release. Check the **Actions** tab until it's green.
 
 ## Tests
 
