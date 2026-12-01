@@ -60,6 +60,10 @@ Works in **Chrome, Edge and Brave**. It isn't in the Chrome Web Store, so it's i
 2. Type your name and click **Join in this browser**. The Couchline player opens with chat, people and voice.
 3. **Netflix:** the host picks a Netflix title, and it opens in a Netflix tab for you and follows everyone automatically. Everyone needs their own Netflix account.
 
+### Netflix when you use the app
+
+Netflix only plays in a browser, so it can't play inside the app. When the host loads a Netflix title, click **Watch in Chrome** in the app. You need Chrome with the extension (part B above). Chrome opens the title, the extension keeps it in sync, and chat and voice stay in the app.
+
 (You can also click the Couchline button in the toolbar and paste the invite link there.)
 
 ---
@@ -75,7 +79,7 @@ Works in **Chrome, Edge and Brave**. It isn't in the Chrome Web Store, so it's i
 |---|---|
 | "This room has ended" | The host closed the room. Ask for a new link. |
 | My video is behind everyone | Click the **⟳** sync button in the player, then **Resync my video** (or press `R`). |
-| Video keeps buffering | Your connection or the host's upload is too slow. The room waits for you automatically (up to a minute). |
+| Video keeps buffering | Open **People**: it shows each person's download speed and what the video needs. If someone's is too low, the host opens the **⟳** sync menu and picks a lower **Quality for friends** (720p or 480p). |
 | A friend can't hear me | Check the mic button isn't muted and the app/browser is allowed to use the microphone. Use headphones to avoid echo. |
 | Netflix doesn't follow the room | Reload the Netflix tab. Make sure the extension is turned on in `chrome://extensions`. |
 | Video won't play in the app | Click **Open in mpv instead** under the player (Windows). |

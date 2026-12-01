@@ -39,11 +39,14 @@ One person hosts a room and sends an invite link. Everyone who opens it watches 
 - **Host a room.** Your app runs the room and gives you an invite link (free Cloudflare tunnel, no account or router setup).
 - **Stremio.** Paste a stream link. With **Stream from my computer** on, friends watch from your Stremio through the room, so they don't need Stremio, add-ons or a debrid account. Stremio's own server converts formats the built-in player can't handle (MKV, AC3/DTS audio).
 - **YouTube** up to 1080p. Each person's app fetches it with yt-dlp.
-- **Netflix** plays in Chrome with the Couchline extension. Everyone needs their own Netflix account. The app stays open for chat and voice, and its play button still controls everyone.
+- **Netflix** plays in Chrome with the Couchline extension (Netflix only plays in a real browser). In the app, click **Watch in Chrome**: the extension opens the title and keeps it in sync, and you still show up as one person. Everyone needs their own Netflix account. Chat and voice stay in the app.
+- **Who controls playback.** By default anyone can play, pause or skip. The host can turn on **Only host controls playback** (⟳ menu) and then **Give control** to specific people in the People list.
 - **Sync.** Anyone can play, pause or seek, and everyone follows. A new video **starts automatically once everyone has loaded it**. Small drift is fixed by speeding up or slowing down slightly; big jumps are fixed by seeking.
 - **Voice** for up to about 6 people, connected directly peer to peer.
 - **Subtitles** (CC button or `S`): find them online (OpenSubtitles, same as Stremio), load an .srt/.vtt file, or paste a link. They're shared with the room, but each person picks their own track, delay and size.
-- **Sync tools** (⟳ button in the player): see how far you are from everyone, **Resync my video** (`R`), **Bring everyone to my position**, and the room-wide **Pause for anyone buffering**, which is on by default. When someone's video stalls for over 2s, everyone waits for them (up to 60s), then it carries on.
+- **Sync tools** (⟳ button in the player): see how far you are from everyone, **Resync my video** (`R`), **Bring everyone to my position**, and the room-wide **Pause for anyone buffering**, which is on by default. When someone's video stalls for over 2s, everyone waits for them (up to 60s) until they have a few seconds loaded, then it carries on.
+- **Quality for friends** (shared Stremio streams): Original, 1080p, 720p or 480p. Lower settings make Stremio re-encode the video smaller, so slower connections keep up. Pick it when loading, or change it mid-video in the ⟳ menu (host only); everyone reloads from the same moment.
+- **Connection speed.** The People list shows each person's video download speed, and warns when it's below what the video needs. If someone keeps buffering, the chat says why and what to change.
 - **Closed rooms are detected.** Opening an invite for a room that has ended says so straight away, in the app, the extension and on the invite page.
 - **Backup player.** If a video won't play inside the app, click **Open in mpv instead**.
 

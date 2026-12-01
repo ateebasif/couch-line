@@ -1,7 +1,7 @@
 {
   "name": "couchline",
   "productName": "Couchline",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Watch Stremio and YouTube in sync with friends, with chat and voice.",
   "type": "module",
   "main": "src/main/main.js",
