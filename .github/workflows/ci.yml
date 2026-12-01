@@ -6,10 +6,18 @@ on:
   push:
     branches: [main, develop]
 
+# A newer push to the same branch or PR cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Tests and checks
-    runs-on: macos-latest
+    # Plain Node tests: Linux runners are always available (Mac ones can
+    # sit in the queue for a long time). The Mac app is built in release.yml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,6 +39,7 @@ jobs:
   windows:
     name: Tests on Windows
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,6 +56,7 @@ jobs:
     name: PR title, commits and branch name
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
