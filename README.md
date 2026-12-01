@@ -1,0 +1,127 @@
+# Couchline
+
+Watch Stremio, YouTube and Netflix in sync with friends, with chat and voice. A desktop app for Mac and Windows, plus a Chrome extension for Netflix.
+
+- **One window.** The video plays inside the app. Chat, people and voice sit in a side panel you can hide (`C`) or drag to resize.
+- **Host a room.** Your app runs the room and gives you an invite link (free Cloudflare tunnel, no account or router setup).
+- **Stremio.** Paste a stream link. With **Stream from my computer** on, friends watch from your Stremio through the room, so they don't need Stremio, add-ons or a debrid account. Stremio's own server converts formats the built-in player can't handle (MKV, AC3/DTS audio).
+- **YouTube** up to 1080p. Each person's app fetches it with yt-dlp.
+- **Netflix** plays in Chrome with the Couchline extension. Everyone needs their own Netflix account. The app stays open for chat and voice, and its play button still controls everyone.
+- **Sync.** Anyone can play, pause or seek, and everyone follows. A new video **starts automatically once everyone has loaded it**. Small drift is fixed by speeding up or slowing down slightly; big jumps are fixed by seeking.
+- **Voice** for up to about 6 people, connected directly peer to peer.
+- **Subtitles** (CC button or `S`): find them online (OpenSubtitles, same as Stremio), load an .srt/.vtt file, or paste a link. They're shared with the room, but each person picks their own track, delay and size.
+- **Sync tools** (⟳ button in the player): see how far you are from everyone, **Resync my video** (`R`), **Bring everyone to my position**, and the room-wide **Pause for anyone buffering**, which is on by default. When someone's video stalls for over 2s, everyone waits for them (up to 60s), then it carries on.
+- **Closed rooms are detected.** Opening an invite for a room that has ended says so straight away, in the app, the extension and on the invite page.
+- **Backup player.** If a video won't play inside the app, click **Open in mpv instead**.
+
+## Run it (Mac, development)
+
+```bash
+brew install yt-dlp cloudflared mpv
+npm install
+npm start
+```
+
+mpv is only needed for the backup player.
+
+## How to use
+
+1. **Host:** click **Host a room** and send the invite link (**Invite** button) to your friends.
+2. **Friends:** paste the link into **Join a room**.
+3. **Pick something:** paste a link into **What are we watching?** (later, use **New video**).
+   - **Stremio:** in Stremio, right-click a stream and choose **Copy stream link**. You can then stop playing it in Stremio, or even quit Stremio: Couchline starts Stremio's streaming server in the background by itself (Stremio must be installed on the host's computer).
+   - **YouTube:** any video link.
+   - **Netflix:** a `netflix.com/watch/...` link, or click **Watch this together** on Netflix itself.
+4. It starts automatically once everyone has loaded it.
+
+### Player shortcuts
+
+| Key | Action |
+|---|---|
+| Space / K | Play / pause for everyone |
+| ← / → (J / L) | Back / forward 10 seconds for everyone |
+| ↑ / ↓ | Your volume |
+| M | Mute (just you) |
+| F, or double-click | Full screen |
+| C | Show / hide the sidebar |
+| S | Subtitles on / off |
+| R | Resync my video |
+| T | Auto-hide the top bar |
+| N | New video |
+
+Tips:
+- Use **headphones** for voice calls.
+- "Stream from my computer" needs about **5–8 Mbps upload per friend** at 1080p.
+
+## Chrome extension (Chrome, Edge, Brave)
+
+Friends can join with **just Chrome**. Hosting a room still needs the app.
+
+| With only the extension you can… | How |
+|---|---|
+| Watch the host's shared streams (Stremio with "Stream from my computer", video links) | **Open Couchline player**: the same player, chat, people, subtitles and voice as the app |
+| Watch Netflix in sync | Netflix tab + the floating Couchline panel (each person needs their own Netflix) |
+| Watch YouTube in sync | YouTube tab + the floating panel (ads pause syncing until they end) |
+| Chat, see who's ready, voice call | In the player tab (and chat in the floating panel) |
+| Load a YouTube or Netflix link for everyone | **New video** in the player tab, or **Watch this together** on the site |
+
+Not possible from the extension: hosting a room, or playing Stremio links the host hasn't shared (they point to the host's own computer).
+
+Install:
+1. Open `chrome://extensions` and turn on **Developer mode** (top right).
+2. Click **Load unpacked** and choose the `extension` folder.
+3. Open the room's **invite link** in Chrome and click **Join in this browser**. The Couchline player opens; Netflix and YouTube titles open in their own tabs and follow the room automatically. (Or: click the Couchline toolbar button and paste the invite link.)
+
+The extension shares one connection to the room between the popup, the player tab and Netflix/YouTube tabs, so you appear in the room once. After changing `src/renderer/*`, run `npm run build:ext` (`npm test` does it too): the player tab is built from the app's own page and code.
+
+## Build installers
+
+```bash
+npm run dist:mac      # dist.noindex/Couchline-<ver>-arm64.dmg (uses Homebrew's yt-dlp, cloudflared and mpv)
+npm run fetch:win     # downloads mpv.exe, yt-dlp.exe and cloudflared.exe into vendor/win32-x64
+npm run dist:win      # dist.noindex/Couchline-Setup-<ver>.exe (everything bundled)
+```
+
+The builds are unsigned:
+- **Windows:** the first run shows "Windows protected your PC". Click *More info → Run anyway*.
+- **Mac:** right-click the app and choose *Open* the first time.
+
+## Tests
+
+```bash
+npm test                                                  # sync logic and room server
+node test/e2e-app.mjs <out-dir> <url> [shared]            # two app windows playing in sync
+node test/e2e-mpv.mjs some-video.mp4                      # two mpv players in sync (backup player)
+node test/tunnel-check.mjs some-video.mp4                 # join and stream over a real Cloudflare tunnel
+node test/e2e-extension.mjs some-video.mp4 <out-dir>      # extension against a fake Netflix (needs a Chrome that allows unpacked extensions)
+python3 test/e2e/full.py <dir-with-test.mp4>              # full end-to-end over the internet: installed app hosts, a 2nd app + the extension join via the public link (23 checks)
+```
+
+## How it works
+
+```
+Host app ── room server (WebSocket: state, chat, voice signalling) ── Cloudflare quick tunnel ── friends' apps / extensions
+   │            └─ /media/<secret>/<n>/… → proxies the host's Stremio (incl. its HLS converter)
+   └─ built-in player (<video> + hls.js) ◄── sync engine ──► every other player (app or Netflix tab)
+```
+
+| File | What it does |
+|---|---|
+| `src/main/roomServer.js` | Rooms, playback state, auto-start, chat, voice signalling, stream proxy |
+| `src/main/youtube.js` | yt-dlp → YouTube HLS playlist |
+| `src/main/stremio.js` | Starts Stremio's streaming server if Stremio isn't open |
+| `src/main/subtitles.js` | Subtitle search (Cinemeta + OpenSubtitles) and download |
+| `src/renderer/subs.js` | Subtitle parsing, drawing, CC menu, search window |
+| `src/main/tunnel.js` | Cloudflare quick tunnel |
+| `src/renderer/player.js` | Built-in player (video element + hls.js) |
+| `src/renderer/sync.js` | Clock sync and drift correction (shared with the extension) |
+| `src/renderer/voice.js` | WebRTC voice between everyone |
+| `src/renderer/app.js` | UI: player controls, side panel, chat, people |
+| `src/main/mpv.js` | Backup player: controls mpv over IPC |
+| `extension/` | Chrome extension: room connection, Netflix bridge, in-page panel, popup |
+
+After changing `src/renderer/sync.js`, run `npm run build:ext` (`npm test` does this too) to copy it into the extension.
+
+## Contributing
+
+Branches, commit messages and pull requests follow the rules in [CONTRIBUTING.md](CONTRIBUTING.md). `npm install` turns on git hooks that check them.

@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output (installers are attached to GitHub Releases, not committed)
+dist/
+dist.noindex/
+
+# Downloaded helper binaries for the Windows build (npm run fetch:win)
+vendor/*
+!vendor/README.md
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Logs and local env
+*.log
+npm-debug.log*
+.env
+.env.*
+!.env.example

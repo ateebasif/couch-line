@@ -1,0 +1,3 @@
+/* Extra styles for the extension player tab (the rest comes from the app: lib/app.css). */
+#setup .setup-inner { margin: auto; }
+.setup .notice.error { font-size: 15px; padding: 16px 18px; max-width: 460px; }

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64">
+  <!-- Simplified mark for 16/32px: edge-to-edge tile, bold couch, big play cut-out -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b2bea"/><stop offset=".5" stop-color="#b62ef0"/><stop offset="1" stop-color="#ff4d8d"/>
+    </linearGradient>
+    <mask id="m">
+      <rect width="64" height="64" fill="#fff"/>
+      <path d="M27 19.5v11.5l9.5-5.75z" fill="#000" stroke="#000" stroke-width="2.4" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#g)"/>
+  <g fill="#fff" mask="url(#m)">
+    <rect x="16" y="13" width="32" height="24" rx="7"/>
+    <rect x="8" y="28" width="12" height="20" rx="6"/>
+    <rect x="44" y="28" width="12" height="20" rx="6"/>
+    <rect x="16" y="35" width="32" height="13" rx="4"/>
+  </g>
+</svg>

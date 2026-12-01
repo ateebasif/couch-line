@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Couchline</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="logo"><svg class="cl-mark" viewBox="214 300 596 440" width="22" height="16" aria-hidden="true"><defs><mask id="clcut1"><rect width="1024" height="1024" fill="#fff"/><path d="M 478 392 C 478 376 494 367 508 375 L 572 418 C 584 426 584 444 572 452 L 508 495 C 494 503 478 494 478 478 Z" fill="#000"/></mask></defs><g fill="#fff" mask="url(#clcut1)"><rect x="302" y="318" width="420" height="250" rx="78"/><rect x="226" y="462" width="124" height="214" rx="62"/><rect x="674" y="462" width="124" height="214" rx="62"/><rect x="318" y="560" width="388" height="116" rx="34"/><rect x="268" y="660" width="44" height="66" rx="18"/><rect x="712" y="660" width="44" height="66" rx="18"/></g></svg></div>
+    <div class="t">
+      <div class="name">Couchline</div>
+      <div class="sub" id="status">Watch together with friends</div>
+    </div>
+    <span class="dot" id="dot"></span>
+  </header>
+
+  <section id="joinView">
+    <label>Your name<input id="name" maxlength="24" placeholder="What should friends call you?"></label>
+    <label>Invite link<input id="invite" placeholder="Paste the link from the Couchline app"></label>
+    <button id="joinBtn" class="primary">Join room</button>
+    <p class="hint">Get the invite link from whoever is hosting in the Couchline app. You can watch, chat and talk right here in Chrome.</p>
+  </section>
+
+  <section id="roomView" class="hidden">
+    <div class="now">
+      <div class="label">Now playing</div>
+      <div id="nowTitle" class="title">Nothing yet</div>
+      <div id="nowHint" class="hint"></div>
+    </div>
+    <button id="playerBtn" class="primary">Open Couchline player</button>
+    <button id="openBtn" class="ghost hidden">Open on Netflix</button>
+    <div class="label">People</div>
+    <ul id="people"></ul>
+    <button id="leaveBtn" class="ghost">Leave room</button>
+  </section>
+
+  <div id="error" class="error hidden"></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

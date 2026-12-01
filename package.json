@@ -1,0 +1,82 @@
+{
+  "name": "couchline",
+  "productName": "Couchline",
+  "version": "0.1.0",
+  "description": "Watch Stremio and YouTube in sync with friends, with chat and voice.",
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node scripts/build-extension.mjs >/dev/null && node --test test/*.test.js",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "fetch:win": "node scripts/fetch-win-binaries.mjs",
+    "build:ext": "node scripts/build-extension.mjs",
+    "setup:git": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks && git config commit.template .gitmessage || true",
+    "prepare": "npm run setup:git",
+    "check:branch": "node scripts/git/check-branch.mjs"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.17",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "puppeteer-core": "^21.11.0"
+  },
+  "build": {
+    "appId": "app.couchline.desktop",
+    "productName": "Couchline",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist.noindex",
+      "buildResources": "build"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.entertainment",
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Couchline uses the microphone for voice chat with your friends."
+      },
+      "icon": "build/icon.png"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "extraResources": [
+        {
+          "from": "vendor/win32-x64",
+          "to": "bin",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Couchline-Setup-${version}.exe"
+    }
+  }
+}
