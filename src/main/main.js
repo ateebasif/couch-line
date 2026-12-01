@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, clipboard, session, systemPreferences, she
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
 import { createRoomServer } from './roomServer.js';
 import { startTunnel } from './tunnel.js';
 import { Mpv } from './mpv.js';
@@ -86,6 +87,26 @@ async function stopHosting() {
 
 ipcMain.handle('app:binaries', () => binaryStatus());
 ipcMain.handle('app:copy', (_e, text) => clipboard.writeText(String(text)));
+
+// "Watch in Chrome" (Netflix): open a Couchline invite link in Chrome, where the
+// extension can play it. Only invite links; falls back to the default browser.
+ipcMain.handle('app:openInChrome', async (_e, url) => {
+  let u;
+  try { u = new URL(String(url)); } catch { return false; }
+  const invite = /^\/join\/[\w-]+$/.test(u.pathname) &&
+    ((u.protocol === 'https:' && u.hostname.endsWith('.trycloudflare.com')) || (u.protocol === 'http:' && u.hostname === '127.0.0.1'));
+  if (!invite) return false;
+  const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, (err) => resolve(!err)));
+  let opened = false;
+  if (process.platform === 'darwin') opened = await run('open', ['-a', 'Google Chrome', u.href]);
+  else if (process.platform === 'win32') {
+    const dirs = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean);
+    const chrome = dirs.map((d) => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe')).find((p) => fs.existsSync(p));
+    if (chrome) opened = await run(chrome, [u.href]);
+  }
+  if (!opened) await shell.openExternal(u.href);
+  return true;
+});
 ipcMain.handle('app:paste', () => clipboard.readText());
 
 ipcMain.handle('host:start', async (e) => {

@@ -51,7 +51,8 @@
     for (const m of msgs.slice(lastChat)) L('CHAT', m.innerText.replace(/\s+/g, ' '));
     lastChat = msgs.length;
     L('STATE', {
-      at: Date.now(), t: +v.currentTime.toFixed(3), paused: v.paused, w: v.videoWidth,
+      at: Date.now(), t: +v.currentTime.toFixed(3), paused: v.paused, w: v.videoWidth, h: v.videoHeight,
+      peopleSub: [...document.querySelectorAll('#people .person-sub')].map((e) => e.textContent),
       title: $('nowTitle').textContent, pill: $('readyPill').textContent,
       msg: $('stageMsg').classList.contains('hidden') ? '' : $('msgText').textContent,
       conn: $('connText').textContent, people, sub: $('subsLayer').textContent,
@@ -90,6 +91,8 @@
       let srt = ''; for (let i = 0; i < 120; i++) srt += `${i + 1}\n${ts(i * 2)} --> ${ts(i * 2 + 2)}\nSubtitle line ${i + 1}\n\n`;
       window.__ws.send(JSON.stringify({ type: 'sub-add', text: srt, label: 'Test subtitles', lang: 'eng' }));
     } else if (cmd === 'leave') { $('leaveBtn').click(); setTimeout(() => $('confirmYes').click(), 300); }
+    else if (cmd === 'lock') { const c = $('hostOnlyChk'); c.checked = rest[0] === 'on'; c.onchange(); }
+    else if (cmd === 'quality') document.querySelector(`#qualitySeg button[data-q="${rest[0] === 'original' ? '' : rest[0]}"]`)?.click();
     else if (cmd === 'rejoin') { $('inviteInput').value = rest[0]; $('name').value = NAME; $('joinBtn').click(); }
   };
   if (CMD_URL) {

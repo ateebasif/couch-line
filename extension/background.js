@@ -104,6 +104,8 @@ function syncStatus() {
     ready: watching.length > 0 && watching.every((r) => r.ready),
     buffering: watching.some((r) => r.buffering),
   };
+  const net = watching.find((r) => r.net)?.net; // download speed, from the Couchline player tab
+  if (net) merged.net = net;
   const key = JSON.stringify(merged);
   if (key === lastSentStatus || room.status !== 'connected') return;
   lastSentStatus = key;
@@ -131,7 +133,7 @@ function connect() {
     // Replaced while connecting (e.g. you switched rooms): never say hello.
     if (ws !== socket) { try { socket.close(); } catch {} return; }
     retryDelay = 1000;
-    socket.send(JSON.stringify({ type: 'hello', key: room.invite.secret, name: room.name, client: 'extension' }));
+    socket.send(JSON.stringify({ type: 'hello', key: room.invite.secret, name: room.name, client: 'extension', ...(room.pair ? { pair: room.pair } : {}) }));
     let n = 0;
     lastAlive = Date.now();
     const ping = () => sendRoom({ type: 'ping', t: Date.now() });
@@ -215,7 +217,7 @@ function connect() {
   };
 }
 
-async function join(inviteText, name, { restoring = false } = {}) {
+async function join(inviteText, name, { restoring = false, pair = null } = {}) {
   const invite = parseInvite(inviteText);
   console.debug('[couchline] join', invite?.base, 'current', room.invite?.base, 'wantConnected', wantConnected);
   if (!invite) { room.error = 'Paste the full invite link from the Couchline app.'; room.status = 'error'; emit(); return; }
@@ -233,7 +235,8 @@ async function join(inviteText, name, { restoring = false } = {}) {
     }
     lastSentStatus = '';
   }
-  Object.assign(room, { invite, name: String(name || 'Guest').trim().slice(0, 24) || 'Guest', error: null, chat: [], members: [], media: null, playback: null, subtitles: [] });
+  // pair: joining as the same person as their Couchline app ("Watch in Chrome").
+  Object.assign(room, { invite, pair: pair || null, name: String(name || 'Guest').trim().slice(0, 24) || 'Guest', error: null, chat: [], members: [], media: null, playback: null, subtitles: [] });
   // A closed room's link: say so straight away instead of trying to connect.
   if ((await checkRoom(invite.base, invite.secret)) === 'ended') {
     if (!restoring || room.invite?.secret === invite.secret) return leave(ENDED_MESSAGE, invite);
@@ -250,7 +253,7 @@ async function join(inviteText, name, { restoring = false } = {}) {
     saveRetryState();
   }
   const seq = ++joinSeq;
-  await chrome.storage.local.set({ invite: inviteText.trim(), name: room.name, joined: true });
+  await chrome.storage.local.set({ invite: inviteText.trim(), name: room.name, joined: true, pair: room.pair });
   if (seq !== joinSeq) return; // a newer join happened meanwhile
   connect();
 }
@@ -286,7 +289,7 @@ chrome.runtime.onConnect.addListener((port) => {
     else if (msg.type === 'leave') leave();
     else if (msg.type === 'send' && msg.msg) {
       const m = msg.msg;
-      if (m.type === 'status') { port.status = { watching: Boolean(m.watching), ready: Boolean(m.ready), buffering: Boolean(m.buffering) }; return syncStatus(); }
+      if (m.type === 'status') { port.status = { watching: Boolean(m.watching), ready: Boolean(m.ready), buffering: Boolean(m.buffering), net: m.net || null }; return syncStatus(); }
       if (m.type === 'voice') port.inVoice = Boolean(m.on);
       sendRoom(m);
     }
@@ -297,8 +300,16 @@ chrome.runtime.onConnect.addListener((port) => {
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.type !== 'join-and-open') return;
   (async () => {
-    await join(msg.invite, msg.name);
+    await join(msg.invite, msg.name, { pair: msg.pair || null });
     if (room.status === 'error') return reply({ error: room.error });
+    if (msg.pair) {
+      // From the app's "Watch in Chrome": go straight to the Netflix/YouTube tab.
+      for (let i = 0; i < 30 && !room.media; i++) await new Promise((r) => setTimeout(r, 200));
+      if (room.media?.url && ['netflix', 'youtube'].includes(room.media.kind)) {
+        await chrome.tabs.create({ url: room.media.url });
+        return reply({ ok: true, opened: 'media' });
+      }
+    }
     await chrome.tabs.create({ url: chrome.runtime.getURL('player.html') });
     reply({ ok: true });
   })();
@@ -306,6 +317,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 });
 
 // Restore the room after Chrome restarts the service worker.
-chrome.storage.local.get(['invite', 'name', 'joined']).then((s) => {
-  if (s.joined && s.invite && !room.invite) join(s.invite, s.name, { restoring: true });
+chrome.storage.local.get(['invite', 'name', 'joined', 'pair']).then((s) => {
+  if (s.joined && s.invite && !room.invite) join(s.invite, s.name, { restoring: true, pair: s.pair || null });
 });

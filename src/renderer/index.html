@@ -155,6 +155,7 @@
         <div class="subs-menu sync-menu hidden" id="syncMenu">
           <div class="sm-head">Sync</div>
           <div class="sync-status" id="syncStatus">In sync with everyone</div>
+          <div class="sync-net hidden" id="syncNet"></div>
           <div class="sm-actions">
             <button class="sm-action" id="syncMeBtn" title="Jump to where everyone is (R)">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
@@ -165,6 +166,15 @@
               <span>Bring everyone to my position<span class="sm-sub block">Use if others are ahead or behind you</span></span>
             </button>
           </div>
+          <div class="sm-row hidden" id="syncQualityRow" title="Only the host can change this. Everyone reloads at the new quality from the same moment.">
+            <span class="sm-label">Quality for friends</span>
+            <div class="seg" id="qualitySeg"><button data-q="">Original</button><button data-q="1920">1080p</button><button data-q="1280">720p</button><button data-q="854">480p</button></div>
+          </div>
+          <label class="switch-row sync-toggle hidden" id="hostOnlyRow">
+            <span class="switch"><input id="hostOnlyChk" type="checkbox"><span class="slider"></span></span>
+            <span><span class="switch-title">Only host controls playback</span><span class="hint block">Others can't play, pause, skip or change the video unless you give them control in People.</span></span>
+          </label>
+          <div class="sync-net hidden" id="lockedNote">The host controls playback. Ask them to give you control.</div>
           <label class="switch-row sync-toggle">
             <span class="switch"><input id="waitBufChk" type="checkbox" checked><span class="slider"></span></span>
             <span><span class="switch-title">Pause for anyone buffering</span><span class="hint block">If someone's video is loading, everyone waits for them. Applies to the whole room.</span></span>
@@ -187,6 +197,8 @@
           <h2 id="nfTitle">Netflix</h2>
           <p class="sub" id="nfSub">Playing on Netflix in Chrome with the Couchline extension. Chat and voice stay here. The play button below controls everyone.</p>
           <button class="btn primary hidden" id="openTabBtn">Open the Netflix tab</button>
+          <button class="btn primary hidden" id="chromeBtn" title="Opens this room in Chrome. The Couchline extension joins as you, so you still show up once.">Watch in Chrome</button>
+          <p class="hint hidden" id="chromeHint">Needs Chrome with the Couchline extension. <a href="https://github.com/ateebasif/couch-line/blob/main/INSTALL.md#b-just-the-chrome-extension" target="_blank" rel="noopener">How to install it</a></p>
         </div>
 
         <div class="stage-msg hidden" id="stageMsg">
@@ -336,6 +348,13 @@
             <span class="switch-title">Stream from my computer</span>
             <span class="hint block">Friends don't need Stremio</span>
           </span>
+        </label>
+        <label id="qualityRow" class="select-row hidden">
+          <span>
+            <span class="switch-title">Quality for friends</span>
+            <span class="hint block">Lower it if friends keep buffering</span>
+          </span>
+          <select id="qualitySel"><option value="">Original</option><option value="1920">1080p</option><option value="1280">720p</option><option value="854">480p</option></select>
         </label>
         <div id="loadHint" class="hint"></div>
       </div>

@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('wp', {
   platform: process.platform,
   binaries: () => ipcRenderer.invoke('app:binaries'),
   copy: (text) => ipcRenderer.invoke('app:copy', text),
+  openInChrome: (url) => ipcRenderer.invoke('app:openInChrome', url),
   paste: () => ipcRenderer.invoke('app:paste'),
   resolveYouTube: (url) => ipcRenderer.invoke('yt:resolve', url),
   ensureStremio: () => ipcRenderer.invoke('stremio:ensure'),

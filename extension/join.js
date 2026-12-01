@@ -12,7 +12,11 @@
     slot.innerHTML = '<div style="padding:14px 16px;border-radius:14px;background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.25);color:#fca5a5">This room has ended. Ask the host for a new invite link.</div>';
     return;
   }
-  const { name = '' } = await chrome.storage.local.get('name');
+  // From the Couchline app's "Watch in Chrome": join as that same person, automatically.
+  const params = new URLSearchParams(location.search);
+  const pair = params.get('pair');
+  const { name: savedName = '' } = await chrome.storage.local.get('name');
+  const name = (pair && params.get('name')) || savedName;
   slot.innerHTML = `
     <style>
       .cl-row { display: flex; flex-direction: column; gap: 10px; width: 100%; }
@@ -37,14 +41,20 @@
     const btn = document.getElementById('clBtn');
     btn.disabled = true;
     btn.textContent = 'Joining…';
-    const res = await chrome.runtime.sendMessage({ type: 'join-and-open', invite: location.href, name: input.value.trim() || 'Guest' }).catch((err) => ({ error: String(err.message || err) }));
+    const res = await chrome.runtime.sendMessage({ type: 'join-and-open', invite: location.origin + location.pathname, name: input.value.trim() || 'Guest', pair }).catch((err) => ({ error: String(err.message || err) }));
     if (res?.error) {
       btn.disabled = false;
       btn.textContent = 'Join in this browser';
       document.getElementById('clNote').textContent = res.error;
     } else {
       btn.textContent = 'Joined ✓';
-      document.getElementById('clNote').textContent = 'The Couchline player opened in a new tab. You can close this one.';
+      document.getElementById('clNote').textContent = res?.opened === 'media'
+        ? 'The video opened in a new tab and follows your room. You can close this one.'
+        : 'The Couchline player opened in a new tab. You can close this one.';
     }
   };
+  if (pair) {
+    document.getElementById('clNote').textContent = 'Connecting this browser to your Couchline app…';
+    document.getElementById('clForm').requestSubmit();
+  }
 })();

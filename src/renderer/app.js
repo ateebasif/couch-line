@@ -102,7 +102,10 @@ wp.mpv.onEvent((ev) => onPlayerEvent('mpv', ev));
 const engine = new SyncEngine({
   player: htmlPlayer,
   clock,
-  sendControl: (action, position) => send({ type: 'control', action, position }),
+  sendControl: (action, position) => {
+    if (!canIControl()) { toast(LOCKED_TEXT); return send({ type: 'control', action, position }); } // the room puts us back
+    send({ type: 'control', action, position });
+  },
   log: (m) => console.log('[sync]', m),
 });
 const voice = new Voice({ send, getMyId: () => state.myId, onChange: renderVoice });
@@ -115,8 +118,20 @@ const subs = initSubtitles({
 });
 
 function sendStatus() {
-  send({ type: 'status', ready: state.playerReady, buffering: state.buffering, watching: state.playerMode !== 'none' });
+  send({ type: 'status', ready: state.playerReady, buffering: state.buffering, watching: state.playerMode !== 'none', net: state.net || undefined });
 }
+// Download speed of the video vs. what it needs (Mbps), shared with the room
+// so everyone can see who can't keep up. Sent at most every 5s.
+let lastNetSent = 0;
+function onNet({ mbps, need }) {
+  state.net = { mbps: Math.round(mbps * 10) / 10, need: Math.round(need * 10) / 10 };
+  if (Date.now() - lastNetSent > 5000) { lastNetSent = Date.now(); sendStatus(); }
+}
+const tooSlow = (net) => Boolean(net && net.mbps < net.need * 1.2);
+// Locked controls: only the host and people they pick can play, pause, skip or load.
+const canIControl = () => !state.settings?.hostOnly || state.isHost || Boolean(state.members.find((m) => m.id === state.myId)?.canControl);
+const LOCKED_TEXT = 'The host has locked the controls. Ask them to give you control.';
+const QUALITY_NAMES = { 1920: '1080p', 1280: '720p', 854: '480p' };
 
 function onPlayerEvent(mode, ev) {
   if (mode !== state.playerMode) return;
@@ -128,6 +143,7 @@ function onPlayerEvent(mode, ev) {
     case 'pause': engine.onLocalPause(ev.value); break;
     case 'user-seek': engine.onLocalSeek(ev.time); break;
     case 'buffering': state.buffering = ev.value; sendStatus(); renderStage(); break;
+    case 'net': onNet(ev); break;
     case 'closed':
       state.playerReady = false; state.loadedVersion = null;
       engine.setReady(false); sendStatus(); renderStage();
@@ -240,7 +256,7 @@ function onMessage(msg) {
       subs.update(msg.subtitles);
       break;
     case 'subs': subs.update(msg.subtitles, msg.added); break;
-    case 'settings': state.settings = msg.settings; renderSyncMenu(); break;
+    case 'settings': state.settings = msg.settings; renderSyncMenu(); renderPeople(); break;
     case 'playback': {
       const wasPlaying = engine.playback?.playing;
       state.autoStart = Boolean(msg.autoStart);
@@ -255,6 +271,14 @@ function onMessage(msg) {
     }
     case 'chat': addChat(msg); break;
     case 'error': toast(msg.text); break;
+    case 'pair-code': {
+      // Open this room in Chrome; the extension joins as us (see roomServer pairing).
+      const base = state.isHost ? state.inviteLink.split('/join/')[0] : state.base;
+      const url = `${base}/join/${state.secret}?pair=${encodeURIComponent(msg.code)}&name=${encodeURIComponent(myName())}`;
+      Promise.resolve(wp.openInChrome ? wp.openInChrome(url) : window.open(url)).catch(() => window.open(url));
+      flash('Opening Chrome…');
+      break;
+    }
     case 'voice-peers': voice.connectTo(msg.peers); break;
     case 'signal': voice.onSignal(msg.from, msg.data); break;
   }
@@ -280,14 +304,21 @@ async function resolveSource(media) {
     const server = media.shared ? state.base + media.path : new URL(media.url).origin;
     const stream = media.shared ? media.sourceUrl : media.url;
     const u = new URL(stream);
+    // A lower "Quality for friends": Stremio re-encodes at that width (and a
+    // matching, smaller bitrate), so slower connections can keep up.
+    const lower = (q) => { if (media.quality) { q.set('forceTranscoding', '1'); q.set('maxWidth', String(media.quality)); } return q; };
     if (u.pathname.startsWith('/hlsv2/')) {
       // Already one of Stremio's HLS links: play it as is.
-      return { type: 'hls', src: media.shared ? `${server}${u.pathname}${u.search}` : stream };
+      const q = lower(new URLSearchParams(u.search));
+      // A new quality needs its own converter session (Stremio reuses sessions by id).
+      const p = media.quality ? u.pathname.replace(/^\/hlsv2\/([^/]+)\//, (_m, id) => `/hlsv2/${id}-q${media.quality}/`) : u.pathname;
+      return { type: 'hls', src: media.shared ? `${server}${p}?${q}` : `${u.origin}${p}?${q}` };
     }
     const q = new URLSearchParams({ mediaURL: stream, maxAudioChannels: '2' });
     for (const c of ['h264']) q.append('videoCodecs', c);
     for (const c of ['aac', 'mp3']) q.append('audioCodecs', c);
-    return { type: 'hls', src: `${server}/hlsv2/wp-${state.secret.slice(0, 6)}-${media.version}/master.m3u8?${q}` };
+    lower(q);
+    return { type: 'hls', src: `${server}/hlsv2/wp-${state.secret.slice(0, 6)}-${media.version}${media.quality ? `-${media.quality}` : ''}/master.m3u8?${q}` };
   }
   const src = media.shared ? state.base + media.path : media.url;
   return { type: /\.m3u8(\?|$)/i.test(src) ? 'hls' : 'file', src };
@@ -303,7 +334,7 @@ async function loadIntoPlayer() {
   if (!media) return;
   const version = media.version;
   state.loadedVersion = version;
-  state.playerReady = false; state.duration = null; state.error = null; state.buffering = false;
+  state.playerReady = false; state.duration = null; state.error = null; state.buffering = false; state.net = null;
   engine.setReady(false);
   htmlPlayer.unload();
   await wp.mpv.stop().catch(() => {});
@@ -400,9 +431,21 @@ function renderPeople() {
     const info = el('div', 'person-info');
     info.append(el('span', 'person-name', m.name + (m.id === state.myId ? ' (you)' : '')));
     const where = m.client === 'extension' ? 'Browser extension' : 'App';
-    info.append(el('span', 'person-sub', m.voice ? (m.muted ? 'In voice · muted' : 'In voice') : where));
+    const sub = [m.voice ? (m.muted ? 'In voice · muted' : 'In voice') : (m.chrome ? 'App + Chrome' : where)];
+    const showNet = m.net && state.media && isPlayerFor(m, state.media);
+    if (showNet) sub.push(tooSlow(m.net) ? `${m.net.mbps} Mbps, needs ${m.net.need}` : `${m.net.mbps} Mbps`);
+    const subEl = el('span', `person-sub${showNet && tooSlow(m.net) ? ' warn' : ''}`, sub.join(' · '));
+    if (showNet) subEl.title = `Video download speed ${m.net.mbps} Mbps. This video needs about ${m.net.need} Mbps.`;
+    info.append(subEl);
     li.append(av, info);
     if (m.isHost) li.append(el('span', 'tag', 'Host'));
+    if (state.settings?.hostOnly && !m.isHost && m.canControl) li.append(el('span', 'tag ctl', 'Can control'));
+    if (state.settings?.hostOnly && state.isHost && !m.isHost) {
+      const b = el('button', 'person-btn', m.canControl ? 'Take back' : 'Give control');
+      b.title = m.canControl ? `${m.name} can play, pause and skip. Click to take that back.` : `Let ${m.name} play, pause, skip and change the video.`;
+      b.onclick = () => send({ type: 'grant-control', id: m.id, allow: !m.canControl });
+      li.append(b);
+    }
     if (m.client === 'extension') li.append(el('span', 'tag chrome', 'Chrome'));
     if (state.media && isPlayerFor(m, state.media)) {
       if (m.buffering) li.append(el('span', 'state warn', 'Buffering'));
@@ -464,6 +507,13 @@ function renderStage() {
       ? `Plays in a ${yt ? 'YouTube' : 'Netflix'} tab, kept in sync by the Couchline extension. Chat and voice stay here, and the play button below controls everyone.`
       : 'Playing on Netflix in Chrome with the Couchline extension. Chat and voice stay here. The play button below controls everyone.';
     $('openTabBtn').classList.toggle('hidden', !inExtension);
+    const meInChrome = state.members.find((x) => x.id === state.myId)?.chrome;
+    $('chromeBtn').classList.toggle('hidden', inExtension || yt);
+    $('chromeBtn').textContent = meInChrome ? 'Open Chrome again' : 'Watch in Chrome';
+    $('chromeHint').classList.toggle('hidden', inExtension || yt || meInChrome);
+    if (!inExtension && !yt) $('nfSub').textContent = meInChrome
+      ? 'Playing in your Chrome tab. Chat and voice stay here, and the play button below controls everyone.'
+      : 'Netflix only plays in a browser. Click Watch in Chrome: the Couchline extension opens it and keeps it in sync. Chat and voice stay here.';
     $('openTabBtn').textContent = yt ? 'Open the YouTube tab' : 'Open the Netflix tab';
   }
   $('nowTitle').textContent = m ? m.title : '';
@@ -501,6 +551,7 @@ function renderLoadForm() {
   const kind = kindOf($('urlInput').value);
   const canShare = state.isHost && (kind === 'local' || kind === 'web');
   $('shareRow').classList.toggle('hidden', !canShare);
+  $('qualityRow').classList.toggle('hidden', !(canShare && kind === 'local' && $('shareChk').checked));
   let hint = '';
   if (kind === 'netflix') hint = 'Plays on Netflix in Chrome. Everyone needs the Couchline extension and their own Netflix account.';
   else if (kind === 'youtube') hint = 'Everyone plays YouTube on their own. Nothing extra needed.';
@@ -644,6 +695,29 @@ function renderSyncMenu() {
   else if (typeof d !== 'number' || Math.abs(d) < 0.25) st.textContent = 'In sync with everyone';
   else st.textContent = `You're ${Math.abs(d).toFixed(1)}s ${d > 0 ? 'behind' : 'ahead of'} everyone — catching up automatically`;
   st.classList.toggle('warn', Boolean(m && typeof d === 'number' && Math.abs(d) >= 0.25 && state.playerReady && !isExternal(m)));
+  const net = $('syncNet');
+  net.classList.toggle('hidden', !(own && state.net));
+  if (own && state.net) {
+    net.textContent = tooSlow(state.net)
+      ? `Your connection: ${state.net.mbps} Mbps, but this video needs about ${state.net.need} Mbps`
+      : `Your connection: ${state.net.mbps} Mbps (video needs about ${state.net.need})`;
+    net.classList.toggle('warn', tooSlow(state.net));
+  }
+  $('hostOnlyRow').classList.toggle('hidden', !state.isHost);
+  $('hostOnlyChk').checked = Boolean(state.settings?.hostOnly);
+  $('lockedNote').classList.toggle('hidden', canIControl());
+  $('waitBufChk').disabled = !canIControl();
+  $('syncAllBtn').disabled = !m || !canIControl();
+  const canQuality = state.isHost && m?.kind === 'stremio' && m.shared;
+  $('syncQualityRow').classList.toggle('hidden', !canQuality);
+  for (const b of $('qualitySeg').querySelectorAll('button')) b.classList.toggle('active', String(m?.quality || '') === b.dataset.q);
+}
+for (const b of $('qualitySeg').querySelectorAll('button')) {
+  b.onclick = () => {
+    if (String(state.media?.quality || '') === b.dataset.q) return;
+    send({ type: 'quality', quality: Number(b.dataset.q) || null });
+    flash(`Switching to ${QUALITY_NAMES[b.dataset.q] || 'original quality'}…`);
+  };
 }
 async function resyncMe() {
   if (!state.media || isExternal(state.media)) return toast('Use Resync in the Netflix/YouTube tab.');
@@ -664,6 +738,8 @@ document.addEventListener('pointerdown', (e) => { if (!$('syncMenu').contains(e.
 $('syncMeBtn').onclick = resyncMe;
 $('syncAllBtn').onclick = everyoneToMe;
 $('waitBufChk').onchange = () => send({ type: 'settings', waitForBuffering: $('waitBufChk').checked });
+$('hostOnlyChk').onchange = () => send({ type: 'settings', hostOnly: $('hostOnlyChk').checked });
+$('chromeBtn').onclick = () => send({ type: 'pair-code' });
 setInterval(() => { if (!$('syncMenu').classList.contains('hidden')) renderSyncMenu(); }, 500);
 
 // ---------- player controls ----------
@@ -948,7 +1024,8 @@ $('loadForm').onsubmit = async (e) => {
     btn.disabled = false; btn.textContent = 'Watch together';
     if (!s.running) return toast(s.error);
   }
-  send({ type: 'load', url, title, shared });
+  const quality = shared && kind === 'local' ? Number($('qualitySel').value) || null : null;
+  send({ type: 'load', url, title, shared, quality });
   $('urlInput').value = ''; $('titleInput').value = '';
   $('loadModal').classList.add('hidden');
   renderLoadForm();

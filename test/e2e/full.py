@@ -134,6 +134,31 @@ cmd('Ana', 'fwd')
 ok = wait(lambda: last('Host').get('t', 0) - last('Ana').get('t', 0) > -1 and abs(last('Host').get('t', 0) - last('Ben').get('t', 0)) < 1 and last('Host').get('t', 0) > 25, 8)
 check("Stremio: Ana's +10s reaches everyone", ok, f"host {last('Host').get('t')}s, Ben {last('Ben').get('t')}s")
 
+# ---------------------------------------------------------------- connection speed + quality for friends
+ok = wait(lambda: any('Mbps' in x for x in last('Host').get('peopleSub', [])), 15)
+check("Speed: the host sees friends' video download speed", ok, ' | '.join(x for x in last('Host').get('peopleSub', []) if 'Mbps' in x))
+h0 = last('Ana').get('h', 0)
+t2 = now_ms()
+cmd('Host', 'quality 854')
+ok = wait(lambda: all(last(n).get('h') == 480 and not last(n).get('paused', True) for n in LOGS), 90)
+check('Quality: host switches to 480p, everyone reloads at 480p and plays', ok, f"Ana {h0}p -> {last('Ana').get('h')}p, Ben {last('Ben').get('h')}p")
+check('Quality: picks up from the same moment', last('Host').get('t', 0) > 20, f"host at {last('Host').get('t')}s")
+time.sleep(15)
+for who in ('Ana', 'Ben'):
+    avg, worst, n = sync('Host', who, t2 + 8000)
+    check(f'Quality: {who} in sync with the host at 480p', bool(n) and avg < 0.3 and worst < 0.6, f'avg {avg:.3f}s, worst {worst:.3f}s over {n} samples' if n else 'no samples')
+
+# ---------------------------------------------------------------- host-only controls
+cmd('Host', 'lock on')
+time.sleep(2)
+cmd('Ana', 'pause')
+time.sleep(4)
+check("Lock: with controls locked, Ana's pause is undone and everyone keeps playing",
+      all(not last(n).get('paused', True) for n in LOGS), ', '.join(f"{n} {'paused' if last(n).get('paused') else 'playing'}" for n in LOGS))
+check('Lock: Ana is told the host locked the controls', any('locked' in c for c in chat_texts('Ana')))
+cmd('Host', 'lock off')
+time.sleep(2)
+
 # ---------------------------------------------------------------- subtitles
 cmd('Host', 'subs')
 ok = wait(lambda: all(last(n).get('sub', '').startswith('Subtitle line') for n in LOGS), 10)

@@ -21,3 +21,6 @@ npm-debug.log*
 .env
 .env.*
 !.env.example
+
+# Python bytecode (test scripts)
+__pycache__/
