@@ -1,0 +1,3 @@
+#!/bin/sh
+# Rejects commit messages that don't follow CONTRIBUTING.md → Commit messages.
+exec node "$(git rev-parse --show-toplevel)/scripts/git/check-commit-msg.mjs" "$1"

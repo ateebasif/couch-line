@@ -1,0 +1,13 @@
+
+# type(scope): description            ← max 72 chars (aim for 50), imperative, lowercase, no period
+#
+# Why this change? (wrap at 72 chars, use "- " bullets for several points)
+#
+# Footers:  Closes #12 | Fixes #12 | Refs #12 | BREAKING CHANGE: …
+#
+# Types: feat fix docs style refactor perf test build ci chore revert
+# Scopes used here: app, room, sync, player, subs, voice, ext, tunnel, stremio, ui, build
+# Examples:
+#   feat(sync): add pause for anyone buffering
+#   fix(ext): show room-ended message in player tab
+#   docs(readme): add extension install steps

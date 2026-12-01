@@ -1,0 +1,18 @@
+#!/bin/sh
+# Blocks pushing badly named branches, and direct pushes to main / develop
+# (use a branch + pull request). Override once with: git push --no-verify
+root="$(git rev-parse --show-toplevel)"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  branch="${remote_ref#refs/heads/}"
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+  if [ "$branch" = "main" ] || [ "$branch" = "develop" ]; then
+    if [ "${ALLOW_PROTECTED_PUSH:-0}" != "1" ]; then
+      echo "\n✖ Don't push straight to $branch. Push a branch and open a pull request."
+      echo "  (First-time setup only: ALLOW_PROTECTED_PUSH=1 git push ...)\n"
+      exit 1
+    fi
+    continue
+  fi
+  node "$root/scripts/git/check-branch.mjs" "$branch" || exit 1
+done
+exit 0
