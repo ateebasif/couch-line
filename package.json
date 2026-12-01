@@ -16,7 +16,8 @@
     "prepare": "npm run setup:git",
     "check:branch": "node scripts/git/check-branch.mjs",
     "fetch:mac": "node scripts/fetch-mac-binaries.mjs",
-    "dist:ext": "node scripts/package-extension.mjs"
+    "dist:ext": "node scripts/package-extension.mjs",
+    "screenshots": "node scripts/capture-screenshots.mjs"
   },
   "dependencies": {
     "hls.js": "^1.5.17",

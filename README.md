@@ -1,8 +1,39 @@
-# Couchline
+<p align="center">
+  <img src="build/icon.png" width="96" alt="Couchline icon">
+</p>
 
-Watch Stremio, YouTube and Netflix in sync with friends, with chat and voice. A desktop app for Mac and Windows, plus a Chrome extension for Netflix.
+<h1 align="center">Couchline</h1>
+
+<p align="center">
+  Private watch parties for you and a few friends.<br>
+  Stremio, YouTube and Netflix in sync, with chat and voice.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ateebasif/couch-line/releases/latest/download/Couchline-Windows-Setup.exe"><b>Download for Windows</b></a> ·
+  <a href="https://github.com/ateebasif/couch-line/releases/latest/download/Couchline-Mac.dmg"><b>Download for Mac</b></a> ·
+  <a href="https://github.com/ateebasif/couch-line/releases/latest/download/Couchline-Extension.zip"><b>Chrome extension</b></a> ·
+  <a href="INSTALL.md">Install guide</a>
+</p>
+
+![A room with the video playing and the chat open](docs/screenshots/room-chat.png)
+
+## What it does
+
+One person hosts a room and sends an invite link. Everyone who opens it watches the same thing at the same moment: anyone can play, pause or skip, and everyone follows. No accounts, no servers to rent, no router setup.
 
 **Just want to use it?** Follow **[INSTALL.md](INSTALL.md)**: download links and click-by-click setup for Windows, Mac and Chrome.
+
+| | |
+|---|---|
+| ![Welcome screen: host or join a room](docs/screenshots/welcome.png) | ![Pick what to watch: paste a Stremio, YouTube or Netflix link](docs/screenshots/pick-video.png) |
+| **Host or join** with one click. The host gets an invite link to send. | **Pick what to watch.** Paste a Stremio stream, a YouTube video or a Netflix title. |
+
+**Stay in sync.** See who's ready and who's in voice, and fix lag with one click:
+
+![Sync tools and the people list with voice and ready status](docs/screenshots/sync-people.png)
+
+## Features
 
 - **One window.** The video plays inside the app. Chat, people and voice sit in a side panel you can hide (`C`) or drag to resize.
 - **Host a room.** Your app runs the room and gives you an invite link (free Cloudflare tunnel, no account or router setup).
@@ -83,6 +114,10 @@ npm run fetch:mac && npm run dist:mac   # dist.noindex/Couchline-Mac.dmg (bundle
 npm run fetch:win && npm run dist:win   # dist.noindex/Couchline-Windows-Setup.exe (bundles mpv, yt-dlp and cloudflared)
 npm run dist:ext                        # dist.noindex/Couchline-Extension.zip
 ```
+
+### Screenshots
+
+`npm run screenshots` (Mac, needs ffmpeg) retakes the images in `docs/screenshots/` from the real app, with pretend friends and a generated clip.
 
 ### Publishing a release
 
