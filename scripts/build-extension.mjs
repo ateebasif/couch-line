@@ -33,4 +33,4 @@ html = html
   .replace('<script type="module" src="app.js"></script>', '<script type="module" src="player-boot.js"></script>')
   .replace('<title>Couchline</title>', '<title>Couchline player</title>');
 fs.writeFileSync(path.join(root, 'extension', 'player.html'), html);
-console.log('extension/lib and extension/player.html updated');
+if (!process.argv.includes('--quiet')) console.log('extension/lib and extension/player.html updated');

@@ -28,6 +28,21 @@ jobs:
           npm run build:ext
           git diff --exit-code -- extension/ || (echo "::error::extension/ is out of date. Run 'npm run build:ext' and commit the result." && exit 1)
 
+  windows:
+    name: Tests on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Unit and room tests
+        run: npm test
+
   conventions:
     name: PR title, commits and branch name
     if: github.event_name == 'pull_request'

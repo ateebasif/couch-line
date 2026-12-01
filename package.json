@@ -7,7 +7,7 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node scripts/build-extension.mjs >/dev/null && node --test test/*.test.js",
+    "test": "node scripts/build-extension.mjs --quiet && node --test \"test/*.test.js\"",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never",
     "fetch:win": "node scripts/fetch-win-binaries.mjs",

@@ -1,0 +1,6 @@
+# Same line endings on every OS. Windows checkouts otherwise get CRLF,
+# which breaks the shell hooks and makes the generated extension differ.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
