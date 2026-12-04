@@ -14,7 +14,10 @@ function candidates(name) {
   dirs.push(path.join(here, '..', '..', 'vendor', platformDir)); // dev
   dirs.push(...(process.env.PATH || '').split(path.delimiter));
   if (!isWin) dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin');
-  const list = dirs.filter(Boolean).map((d) => path.join(d, exe));
+  const list = [];
+  // yt-dlp ships as a folder build (fast start): bin/yt-dlp/yt-dlp_macos or bin/yt-dlp/yt-dlp.exe
+  if (name === 'yt-dlp') for (const d of dirs.slice(0, 2)) list.push(path.join(d, 'yt-dlp', isWin ? 'yt-dlp.exe' : 'yt-dlp_macos'));
+  list.push(...dirs.filter(Boolean).map((d) => path.join(d, exe)));
   if (name === 'mpv' && process.platform === 'darwin') list.push('/Applications/mpv.app/Contents/MacOS/mpv');
   return list;
 }

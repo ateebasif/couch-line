@@ -170,7 +170,15 @@ ipcMain.handle('mpv:stop', () => getMpv().stop());
 // Packaged builds get it from build/icon.png via electron-builder.
 const devIcon = path.join(here, '..', '..', 'build', 'icon.png');
 
+// Start yt-dlp once in the background so the first YouTube video doesn't
+// wait for the OS to scan it (macOS and Windows Defender do on first run).
+function warmUpYtDlp() {
+  const yt = binaryStatus().ytdlp;
+  if (yt) execFile(yt, ['--version'], { timeout: 60000 }, () => {});
+}
+
 app.whenReady().then(async () => {
+  setTimeout(warmUpYtDlp, 3000);
   if (!app.isPackaged && process.platform === 'darwin' && fs.existsSync(devIcon)) app.dock.setIcon(devIcon);
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' || permission === 'fullscreen'));
   // The built-in player fetches HLS playlists from Stremio's local server and

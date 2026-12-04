@@ -1,7 +1,8 @@
 // Downloads the Windows helper programs that get bundled into the Windows
 // build, so friends only have to run one installer:
 //   mpv          (video player)  github.com/shinchiro/mpv-winbuild-cmake
-//   yt-dlp.exe   (YouTube)       github.com/yt-dlp/yt-dlp
+//   yt-dlp/      (YouTube)       github.com/yt-dlp/yt-dlp  (folder build: starts in
+//                                a fraction of a second; the single .exe unpacks itself on every run)
 //   cloudflared  (hosting)       github.com/cloudflare/cloudflared
 // Output: vendor/win32-x64/
 import fs from 'node:fs';
@@ -23,7 +24,13 @@ async function download(url, dest) {
   console.log(`  saved ${path.basename(dest)} (${(fs.statSync(dest).size / 1e6).toFixed(1)} MB)`);
 }
 
-await download('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe', path.join(out, 'yt-dlp.exe'));
+const ytZip = path.join(out, 'yt-dlp_win.zip');
+await download('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip', ytZip);
+fs.rmSync(path.join(out, 'yt-dlp'), { recursive: true, force: true });
+fs.rmSync(path.join(out, 'yt-dlp.exe'), { force: true });
+execFileSync(require('7zip-bin').path7za, ['x', ytZip, `-o${path.join(out, 'yt-dlp')}`, '-y'], { stdio: 'ignore' });
+fs.rmSync(ytZip);
+if (!fs.existsSync(path.join(out, 'yt-dlp', 'yt-dlp.exe'))) throw new Error('yt-dlp.exe missing after extraction');
 await download('https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe', path.join(out, 'cloudflared.exe'));
 
 const rel = await (await fetch('https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest', { headers: { 'user-agent': 'couchline-build' } })).json();
