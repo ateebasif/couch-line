@@ -107,6 +107,10 @@ const engine = new SyncEngine({
     send({ type: 'control', action, position });
   },
   log: (m) => console.log('[sync]', m),
+  // The built-in player keeps 5s+ buffered, so a short jump is instant: fix
+  // 1s+ drift by seeking and smaller drift with up to ±8% speed (pitch kept).
+  seekThreshold: 1.0,
+  maxSpeedDelta: 0.08,
 });
 const voice = new Voice({ send, getMyId: () => state.myId, onChange: renderVoice });
 const subs = initSubtitles({
@@ -423,15 +427,19 @@ function renderPeople() {
     av.style.background = avatarColor(m.name);
     if (m.voice) {
       const st = m.id === state.myId ? 'connected' : voice.peerState(m.id);
-      const connecting = voice.active && st !== 'connected';
-      const dot = el('span', `vdot${m.muted ? ' muted' : connecting ? ' connecting' : ''}`, m.muted ? '✕' : '♪');
-      dot.title = m.muted ? 'Muted' : connecting ? 'Connecting voice…' : 'In voice';
+      const failed = voice.active && st === 'failed';
+      const connecting = voice.active && !failed && st !== 'connected';
+      const dot = el('span', `vdot${m.muted ? ' muted' : failed ? ' muted' : connecting ? ' connecting' : ''}`, m.muted ? '✕' : failed ? '!' : '♪');
+      dot.title = m.muted ? 'Muted' : failed
+        ? `Can't connect voice with ${m.name}: your networks block direct calls. Try leaving and joining voice again, or one of you on a different network (e.g. not a phone hotspot).`
+        : connecting ? 'Connecting voice…' : 'In voice';
       av.append(dot);
     }
     const info = el('div', 'person-info');
     info.append(el('span', 'person-name', m.name + (m.id === state.myId ? ' (you)' : '')));
     const where = m.client === 'extension' ? 'Browser extension' : 'App';
-    const sub = [m.voice ? (m.muted ? 'In voice · muted' : 'In voice') : (m.chrome ? 'App + Chrome' : where)];
+    const voiceFailed = m.voice && m.id !== state.myId && voice.active && voice.peerState(m.id) === 'failed';
+    const sub = [m.voice ? (voiceFailed ? "Voice can't connect" : m.muted ? 'In voice · muted' : 'In voice') : (m.chrome ? 'App + Chrome' : where)];
     const showNet = m.net && state.media && isPlayerFor(m, state.media);
     if (showNet) sub.push(tooSlow(m.net) ? `${m.net.mbps} Mbps, needs ${m.net.need}` : `${m.net.mbps} Mbps`);
     const subEl = el('span', `person-sub${showNet && tooSlow(m.net) ? ' warn' : ''}`, sub.join(' · '));

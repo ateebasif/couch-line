@@ -32,8 +32,13 @@ export function expectedPosition(pb, serverNow) {
 }
 
 export class SyncEngine {
-  constructor({ player, sendControl, clock, now = () => Date.now(), log = () => {} }) {
+  // seekThreshold / maxSpeedDelta: players that keep a healthy buffer (the
+  // app's built-in one) can afford a quicker jump and a firmer nudge; Netflix
+  // and YouTube tabs keep the gentler defaults.
+  constructor({ player, sendControl, clock, now = () => Date.now(), log = () => {}, seekThreshold = SEEK_THRESHOLD, maxSpeedDelta = MAX_SPEED_DELTA }) {
     this.player = player;          // { getState, setPause, seek, setSpeed }
+    this.seekThreshold = seekThreshold;
+    this.maxSpeedDelta = maxSpeedDelta;
     this.sendControl = sendControl; // (action, position) => void
     this.clock = clock;
     this.now = now;
@@ -65,7 +70,7 @@ export class SyncEngine {
       const want = this.expected();
       const diff = want - st.time; // positive = we're behind
       this.lastDiff = diff;
-      const limit = wantPaused ? PAUSED_SEEK_THRESHOLD : SEEK_THRESHOLD;
+      const limit = wantPaused ? PAUSED_SEEK_THRESHOLD : this.seekThreshold;
       if (Math.abs(diff) > limit) {
         if (!st.buffering && this.now() - this.lastSeekAt > MIN_SEEK_GAP_MS) {
           this.lastSeekAt = this.now();
@@ -76,7 +81,7 @@ export class SyncEngine {
       } else if (!wantPaused && !st.buffering &&
                  (Math.abs(diff) > NUDGE_THRESHOLD || (this.speed !== 1 && Math.abs(diff) > NUDGE_DONE))) {
         // Once nudging starts, keep going until we're really close (hysteresis).
-        await this.setSpeed(1 + Math.max(-MAX_SPEED_DELTA, Math.min(MAX_SPEED_DELTA, diff * NUDGE_GAIN)));
+        await this.setSpeed(1 + Math.max(-this.maxSpeedDelta, Math.min(this.maxSpeedDelta, diff * NUDGE_GAIN)));
       } else {
         await this.setSpeed(1);
       }

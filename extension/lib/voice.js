@@ -44,7 +44,7 @@ export class Voice {
     this.onChange();
   }
 
-  connectTo(ids) { for (const id of ids) this.peer(id, true); }
+  connectTo(ids) { for (const id of ids) { this.failed?.delete(id); this.peer(id, true); } }
 
   peer(id, initiator) {
     if (this.peers.has(id)) return this.peers.get(id);
@@ -56,7 +56,10 @@ export class Voice {
     pc.onicecandidate = (e) => { if (e.candidate) this.send({ type: 'signal', to: id, data: { candidate: e.candidate.toJSON() } }); };
     pc.ontrack = (e) => { p.audio.srcObject = e.streams[0]; p.audio.play().catch(() => {}); };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') this.closePeer(id);
+      // No direct route between the two networks (and no relay server):
+      // remember it so the People list can say so instead of "connecting…".
+      if (pc.connectionState === 'failed') { this.closePeer(id); (this.failed ||= new Set()).add(id); }
+      if (pc.connectionState === 'connected') this.failed?.delete(id);
       this.onChange();
     };
     if (initiator) {
@@ -108,5 +111,5 @@ export class Voice {
     this.peers.delete(id);
   }
 
-  peerState(id) { return this.peers.get(id)?.pc.connectionState; }
+  peerState(id) { return this.failed?.has(id) ? 'failed' : this.peers.get(id)?.pc.connectionState; }
 }

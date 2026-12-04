@@ -88,3 +88,23 @@ test('resync jumps straight to the room position and keeps play state', async ()
   assert.equal(player.speed, 1);
   assert.equal(player.paused, false);
 });
+
+test('engine options: quicker jump and firmer nudge for buffered players', async () => {
+  const seeks = [];
+  const player = { speed: 1, time: 10, async getState() { return { running: true, ready: true, time: this.time, paused: false, buffering: false }; },
+    async setPause() {}, async seek(t) { seeks.push(t); this.time = t; }, async setSpeed(s) { this.speed = s; } };
+  const clock = { now: () => 1000000 };
+  const { SyncEngine } = await import('../src/renderer/sync.js');
+  const pb = (pos) => ({ playing: true, position: pos, updatedAt: 1000000 });
+  // 1.2s behind: the default engine nudges (2s limit); the tuned one jumps.
+  const gentle = new SyncEngine({ player, clock, sendControl() {} });
+  gentle.setReady(true); await gentle.setPlayback(pb(11.2));
+  assert.equal(seeks.length, 0); assert.ok(player.speed <= 1.05);
+  player.speed = 1; player.time = 10;
+  const quick = new SyncEngine({ player, clock, sendControl() {}, seekThreshold: 1.0, maxSpeedDelta: 0.08 });
+  quick.setReady(true); await quick.setPlayback(pb(11.2));
+  assert.equal(seeks.length, 1, 'jumps when 1.2s off');
+  // 0.5s behind: nudged harder than 5%, never more than 8%.
+  player.time = 10; await quick.setPlayback(pb(10.5));
+  assert.ok(player.speed > 1.05 && player.speed <= 1.08, `speed ${player.speed}`);
+});
