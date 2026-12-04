@@ -134,6 +134,13 @@ cmd('Ana', 'fwd')
 ok = wait(lambda: last('Host').get('t', 0) - last('Ana').get('t', 0) > -1 and abs(last('Host').get('t', 0) - last('Ben').get('t', 0)) < 1 and last('Host').get('t', 0) > 25, 8)
 check("Stremio: Ana's +10s reaches everyone", ok, f"host {last('Host').get('t')}s, Ben {last('Ben').get('t')}s")
 
+# ---------------------------------------------------------------- remote friend probe (scripts/remote-friend.mjs)
+probe = subprocess.run(['node', os.path.join(ROOT, 'scripts/remote-friend.mjs'), invite, '--seconds', '25', '--name', 'Probe'],
+                       capture_output=True, text=True, timeout=120)
+lines = [l for l in probe.stdout.splitlines() if l.startswith(('PASS', 'FAIL'))]
+check('Remote friend script: all its checks pass through the public link', probe.returncode == 0 and bool(lines),
+      ' | '.join(l.split('  — ')[0][6:] + (': ' + l.split('  — ')[1][:70] if '  — ' in l else '') for l in lines if 'video' in l or l.startswith('FAIL')) or probe.stderr[-200:])
+
 # ---------------------------------------------------------------- connection speed + quality for friends
 ok = wait(lambda: any('Mbps' in x for x in last('Host').get('peopleSub', [])), 15)
 check("Speed: the host sees friends' video download speed", ok, ' | '.join(x for x in last('Host').get('peopleSub', []) if 'Mbps' in x))

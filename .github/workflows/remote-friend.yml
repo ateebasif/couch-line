@@ -1,0 +1,42 @@
+name: Remote friend test
+
+# Joins a live Couchline room from a GitHub machine on a different network
+# (a real "friend somewhere else") and reports what crosses the internet:
+# joining, chat, latency, and whether the shared video downloads fast enough.
+#
+# Start hosting in the app, load something, then: Actions -> Remote friend test
+# -> Run workflow, and paste the invite link. Results show as annotations.
+on:
+  workflow_dispatch:
+    inputs:
+      invite:
+        description: Invite link (https://….trycloudflare.com/join/…)
+        required: true
+      os:
+        description: Which kind of machine joins
+        type: choice
+        options: [windows-latest, ubuntu-latest, macos-latest]
+        default: windows-latest
+      seconds:
+        description: How long to stay in the room
+        default: '90'
+
+jobs:
+  friend:
+    name: Remote friend (${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Join the room and measure
+        env:
+          INVITE: ${{ inputs.invite }}
+          SECONDS_IN_ROOM: ${{ inputs.seconds }}
+        run: node scripts/remote-friend.mjs "$INVITE" --seconds "$SECONDS_IN_ROOM" --name "Remote test (${{ runner.os }})"

@@ -17,7 +17,8 @@
     "check:branch": "node scripts/git/check-branch.mjs",
     "fetch:mac": "node scripts/fetch-mac-binaries.mjs",
     "dist:ext": "node scripts/package-extension.mjs",
-    "screenshots": "node scripts/capture-screenshots.mjs"
+    "screenshots": "node scripts/capture-screenshots.mjs",
+    "remote-friend": "node scripts/remote-friend.mjs"
   },
   "dependencies": {
     "hls.js": "^1.5.17",

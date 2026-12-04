@@ -146,6 +146,21 @@ node test/e2e-extension.mjs some-video.mp4 <out-dir>      # extension against a 
 python3 test/e2e/full.py <dir-with-test.mp4>              # full end-to-end over the internet: installed app hosts, a 2nd app + the extension join via the public link (23 checks)
 ```
 
+## How it connects (no server needed)
+
+The room runs **inside the host's app**. The app opens a free Cloudflare quick tunnel: an *outgoing* connection from the host's computer to Cloudflare, which gives a public `https://….trycloudflare.com` address. Friends connect to that address and Cloudflare passes everything through the tunnel to the host. So friends can be on any network, anywhere; there's no port forwarding, no shared Wi-Fi and no VPS.
+
+| What | Path | Limited by |
+|---|---|---|
+| Room, chat, play/pause | friend ⇄ Cloudflare ⇄ host's app | latency (usually under 0.3s) |
+| Shared Stremio video | host's Stremio → host's app → Cloudflare → friend | host's upload and the friend's download (lower **Quality for friends** if needed) |
+| YouTube / Netflix | each person straight from YouTube / Netflix | each person's own connection (only sync messages go through the host) |
+| Voice | person ⇄ person directly (WebRTC) | some networks (phone hotspots, strict office/carrier NAT) can't connect directly |
+
+**Would a VPS help?** Not for video: shared streams come from the host's own Stremio either way. A small server would only help two things: a **relay (TURN) for voice** when two networks can't connect directly, and a **fixed room address** instead of a new tunnel link each time. Neither is needed to start; the People list says "Voice can't connect" if it happens.
+
+**Testing from another network:** `npm run remote-friend -- <invite-link>` joins a room from any computer and checks joining, chat, latency, staying connected and whether the shared video downloads faster than it plays. On GitHub, **Actions → Remote friend test → Run workflow** does the same from a Windows, Mac or Linux machine in a data centre.
+
 ## How it works
 
 ```
