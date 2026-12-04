@@ -81,6 +81,7 @@ Netflix only plays in a browser, so it can't play inside the app. When the host 
 | My video is behind everyone | Click the **⟳** sync button in the player, then **Resync my video** (or press `R`). |
 | Video keeps buffering | Open **People**: it shows each person's download speed and what the video needs. If someone's is too low, the host opens the **⟳** sync menu and picks a lower **Quality for friends** (720p or 480p). |
 | A friend can't hear me | Check the mic button isn't muted and the app/browser is allowed to use the microphone. Use headphones to avoid echo. |
+| Netflix says **"Pardon the interruption"** / error **M7702-1003** | Your browser's DRM module (Widevine), which Netflix needs, is off or missing. **Chrome and Edge** work out of the box. **Arc:** open `arc://settings/content/protectedContent` and allow protected content (if it still fails, update **Widevine** in `arc://components` and restart). **Brave:** Settings → Extensions → turn on **Widevine**, restart. Plain **Chromium** can't play Netflix; use Chrome instead. |
 | Netflix doesn't follow the room | Reload the Netflix tab. Make sure the extension is turned on in `chrome://extensions`. |
 | Video won't play in the app | Click **Open in mpv instead** under the player (Windows). |
 
