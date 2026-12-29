@@ -53,10 +53,46 @@
         </div>
       </div>
 
+      <div id="updateBar" class="notice update hidden"><span id="updateText"></span><button id="updateBtn" class="btn primary small">Download</button></div>
       <div id="binWarn" class="notice warn hidden"></div>
       <div id="setupError" class="notice error hidden"></div>
+      <button id="rejoinBtn" class="btn primary hidden">Ask to rejoin</button>
     </div>
   </main>
+
+  <!-- ============ Settings (home screen and room) ============ -->
+  <div class="popover hidden" id="settingsPop">
+    <div class="pop-title">Settings</div>
+    <label class="switch-row">
+      <span class="switch"><input id="setAutoTop" type="checkbox"><span class="slider"></span></span>
+      <span><span class="switch-title">Auto-hide top bar</span><span class="hint block">Move the mouse to the top edge to show it (T)</span></span>
+    </label>
+    <label class="switch-row">
+      <span class="switch"><input id="setPanel" type="checkbox"><span class="slider"></span></span>
+      <span><span class="switch-title">Show sidebar</span><span class="hint block">Chat, people and voice (C)</span></span>
+    </label>
+    <label class="switch-row">
+      <span class="switch"><input id="setChatToasts" type="checkbox"><span class="slider"></span></span>
+      <span><span class="switch-title">Chat pop-ups</span><span class="hint block">Show new messages while the sidebar is hidden</span></span>
+    </label>
+    <label class="switch-row">
+      <span class="switch"><input id="setVoiceMuted" type="checkbox"><span class="slider"></span></span>
+      <span><span class="switch-title">Join voice muted</span><span class="hint block">Your mic stays off until you unmute</span></span>
+    </label>
+    <label class="switch-row" id="setUpdatesRow">
+      <span class="switch"><input id="setUpdates" type="checkbox"><span class="slider"></span></span>
+      <span><span class="switch-title">Look for updates</span><span class="hint block">Tells you on the home screen when there's a new version</span></span>
+    </label>
+    <div class="pop-sep"></div>
+    <div class="pop-title">Keyboard shortcuts</div>
+    <div class="keys">
+      <span><kbd>Space</kbd> Play / pause</span><span><kbd>←</kbd><kbd>→</kbd> ±10 seconds</span>
+      <span><kbd>↑</kbd><kbd>↓</kbd> Volume</span><span><kbd>M</kbd> Mute</span>
+      <span><kbd>F</kbd> Full screen</span><span><kbd>C</kbd> Sidebar</span>
+      <span><kbd>T</kbd> Auto-hide top bar</span><span><kbd>N</kbd> New video</span>
+      <span><kbd>S</kbd> Subtitles on / off</span><span><kbd>R</kbd> Resync my video</span>
+    </div>
+  </div>
 
   <!-- ============ Room ============ -->
   <main id="room" class="screen room hidden">
@@ -89,31 +125,6 @@
       </div>
     </header>
     <div class="top-hotzone" id="topHot"></div>
-
-    <div class="popover hidden" id="settingsPop">
-      <div class="pop-title">Settings</div>
-      <label class="switch-row">
-        <span class="switch"><input id="setAutoTop" type="checkbox"><span class="slider"></span></span>
-        <span><span class="switch-title">Auto-hide top bar</span><span class="hint block">Move the mouse to the top edge to show it (T)</span></span>
-      </label>
-      <label class="switch-row">
-        <span class="switch"><input id="setPanel" type="checkbox"><span class="slider"></span></span>
-        <span><span class="switch-title">Show sidebar</span><span class="hint block">Chat, people and voice (C)</span></span>
-      </label>
-      <label class="switch-row">
-        <span class="switch"><input id="setChatToasts" type="checkbox"><span class="slider"></span></span>
-        <span><span class="switch-title">Chat pop-ups</span><span class="hint block">Show new messages while the sidebar is hidden</span></span>
-      </label>
-      <div class="pop-sep"></div>
-      <div class="pop-title">Keyboard shortcuts</div>
-      <div class="keys">
-        <span><kbd>Space</kbd> Play / pause</span><span><kbd>←</kbd><kbd>→</kbd> ±10 seconds</span>
-        <span><kbd>↑</kbd><kbd>↓</kbd> Volume</span><span><kbd>M</kbd> Mute</span>
-        <span><kbd>F</kbd> Full screen</span><span><kbd>C</kbd> Sidebar</span>
-        <span><kbd>T</kbd> Auto-hide top bar</span><span><kbd>N</kbd> New video</span>
-        <span><kbd>S</kbd> Subtitles on / off</span><span><kbd>R</kbd> Resync my video</span>
-      </div>
-    </div>
 
     <div class="room-body" id="roomBody">
       <!-- ---- stage ---- -->
@@ -172,7 +183,7 @@
           </div>
           <label class="switch-row sync-toggle hidden" id="hostOnlyRow">
             <span class="switch"><input id="hostOnlyChk" type="checkbox"><span class="slider"></span></span>
-            <span><span class="switch-title">Only host controls playback</span><span class="hint block">Others can't play, pause, skip or change the video unless you give them control in People.</span></span>
+            <span><span class="switch-title">Only host controls playback</span><span class="hint block">Others can't play, pause, skip or change the video unless you pick them in People.</span></span>
           </label>
           <div class="sync-net hidden" id="lockedNote">The host controls playback. Ask them to give you control.</div>
           <label class="switch-row sync-toggle">
@@ -284,6 +295,8 @@
           <button id="copyInvite2" class="btn primary small">Copy</button>
         </section>
 
+        <div class="side-now"><span class="label">Watching</span><span class="side-title" id="sideTitle"></span></div>
+
         <div class="panel-head">
           <div class="tabs" role="tablist">
             <button class="tab active" data-tab="chat" title="Messages">Chat <span id="unread" class="unread hidden"></span></button>
@@ -307,6 +320,11 @@
         </section>
 
         <section id="tab-people" class="tabpanel hidden">
+          <div class="control-card hidden" id="controlCard">
+            <span class="label">Who controls playback</span>
+            <div class="seg" id="controlSeg"><button data-lock="0">Everyone</button><button data-lock="1">Only people I pick</button></div>
+            <span class="hint" id="controlHint"></span>
+          </div>
           <ul id="people" class="people"></ul>
         </section>
 

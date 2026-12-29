@@ -23,6 +23,9 @@ $('playerBtn').onclick = () => {
   window.close();
 };
 
+// The player page does the asking: this popup closes as soon as you click away.
+$('rejoinBtn').onclick = () => $('playerBtn').click();
+
 port.onMessage.addListener((m) => {
   if (m.type !== 'state') return;
   room = m.state;
@@ -39,15 +42,20 @@ function render() {
     : joined ? 'Connecting…' : 'Watch together with friends';
   $('error').textContent = room.error || '';
   $('error').classList.toggle('hidden', !room.error);
+  $('rejoinBtn').classList.toggle('hidden', !room.removedFrom);
   if (!joined) return;
 
   const media = room.media;
   $('nowTitle').textContent = media ? media.title : 'Nothing yet';
   const tabKind = media?.kind === 'netflix' ? 'Netflix' : media?.kind === 'youtube' ? 'YouTube' : null;
   $('nowHint').textContent = !media ? 'Pick something in the app, or open a title on Netflix or YouTube and press "Watch this together".'
+    : room.youTubeInPlayer ? 'Playing in your Couchline player tab.'
+    : tabKind === 'YouTube' ? 'Plays in the Couchline player, or in a YouTube tab if you prefer.'
+    : tabKind === 'Netflix' && room.netflixTab ? 'Couchline is connected to your Netflix tab.'
+    : tabKind === 'Netflix' ? 'Already have Netflix open? Then this browser doesn\'t let Couchline control it: use Chrome or Edge. Otherwise, open the Couchline player and click Watch on Netflix, or open it on its own below.'
     : tabKind ? `Plays in a ${tabKind} tab. Open it below; chat and voice are in the player.`
     : media.shared ? 'Plays in the Couchline player.' : 'This link only plays in the Couchline app (the host hasn\'t shared it).';
-  $('openBtn').classList.toggle('hidden', !tabKind);
+  $('openBtn').classList.toggle('hidden', !tabKind || room.youTubeInPlayer);
   $('openBtn').textContent = `Open on ${tabKind || 'Netflix'}`;
 
   const ul = $('people');

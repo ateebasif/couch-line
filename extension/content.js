@@ -83,12 +83,17 @@
     player, clock,
     sendControl: (action, position) => send({ type: 'control', action, position }),
     log: (m) => console.debug('[Couchline]', m),
+    maxSpeedDelta: 0.1, // jumping is slow on these sites, so close small gaps by playing a little faster or slower
   });
 
   const watchId = () => site.currentId();
   const roomWatchId = () => site.roomId(room?.media);
   const inRoom = () => room?.status === 'connected';
-  const isOurTitle = () => inRoom() && roomWatchId() && roomWatchId() === watchId();
+  // The Couchline player tab is already playing the room's YouTube video.
+  const inPlayerTab = () => IS_YT && Boolean(room?.youTubeInPlayer);
+  let hadSide = false; // this tab had the sidebar beside it
+  let spare = false; // another Netflix tab is the one following the room
+  const isOurTitle = () => inRoom() && !inPlayerTab() && !spare && roomWatchId() && roomWatchId() === watchId();
 
   let ready = false;
   let buffering = false;
@@ -109,31 +114,47 @@
     sendStatus();
   }
 
+  // Which title this tab shows, so the background can pick the tab that follows the room.
+  function sendTitle() {
+    try { port?.postMessage({ type: 'title', id: watchId(), visible: document.visibilityState === 'visible' }); } catch {}
+  }
+  document.addEventListener('visibilitychange', sendTitle);
+
   function connectPort() {
     port = chrome.runtime.connect({ name: site.kind });
     port.onMessage.addListener(onRoomState);
+    sendTitle();
     port.onDisconnect.addListener(() => { port = null; setTimeout(connectPort, 1000); });
   }
 
   function onRoomState(m) {
     if (m.type !== 'state') return;
     const wasConnected = inRoom();
+    const wasInPlayerTab = inPlayerTab();
     room = m.state;
+    const wasSpare = spare;
+    spare = Boolean(m.spare);
+    hadSide = Boolean(m.hadSide);
+    if (spare && !wasSpare && roomWatchId() && roomWatchId() === watchId()) player.setPause(true); // don't play it twice
+    if (!spare && wasSpare) { lastServerPb = ''; lastStatus = ''; }
     clock.offset = room.clockOffset;
     if (inRoom() && !wasConnected) lastStatus = ''; // (re)joined: resend our status
     if (m.event === 'error') toast(m.text);
     if (m.event === 'playback' && m.by && m.by !== room.name && m.by !== 'Couchline' && isOurTitle()) {
       toast(`${m.by} ${{ play: 'pressed play', pause: 'paused', seek: 'skipped' }[m.action] || 'changed playback'}`);
     }
+    // The player tab took over this video: don't play it twice.
+    if (inPlayerTab() && roomWatchId() === watchId() && (!wasInPlayerTab || m.event === 'media')) player.setPause(true);
     // Someone loaded a new title on this site: follow them.
-    if (m.event === 'media' && roomWatchId() && roomWatchId() !== watchId()) {
+    if (m.event === 'media' && !inPlayerTab() && !spare && roomWatchId() && roomWatchId() !== watchId()) {
       toast(`${m.by} picked ${room.media.title}`);
       return goToRoomTitle();
     }
     if (m.event === 'media') { setReady(false); lastStatus = ''; }
     if (isOurTitle()) {
       const pb = JSON.stringify(room.playback);
-      if (pb !== lastServerPb) { lastServerPb = pb; engine.setPlayback(room.playback); }
+      // 'revert': we aren't allowed to control playback, so go back to the room's (unchanged) state.
+      if (pb !== lastServerPb || m.action === 'revert') { lastServerPb = pb; engine.setPlayback(room.playback); }
     } else if (ready) {
       setReady(false);
     }
@@ -161,7 +182,8 @@
     if (!v) return;
     const mine = () => ready && isOurTitle() && !site.isAd();
     v.addEventListener('play', () => { if (mine()) engine.onLocalPause(false); });
-    v.addEventListener('pause', () => { if (mine()) engine.onLocalPause(true); });
+    // Chrome itself pauses muted videos in hidden tabs: that isn't you pausing for everyone.
+    v.addEventListener('pause', () => { if (mine() && !(document.hidden && v.muted)) engine.onLocalPause(true); });
     v.addEventListener('seeked', async () => {
       if (!mine() || Date.now() < selfSeekUntil) return;
       const s = await player.getState();
@@ -183,7 +205,8 @@
       lastStatus = '';
       // Netflix: next episode autoplayed (or you picked another one) while
       // watching the room's title, so take the room along.
-      if (site.followEpisodes && wid && prev && prev === roomWatchId() && inRoom()) shareCurrent();
+      if (site.followEpisodes && wid && prev && prev === roomWatchId() && inRoom() && !spare) shareCurrent();
+      sendTitle();
       sendStatus();
       render();
     }
@@ -202,6 +225,7 @@
   // ---------- floating panel ----------
   const host = document.createElement('div');
   host.id = 'couchline-root';
+  host.style.display = 'none'; // until we know you're in a room
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = `
     <style>
@@ -271,6 +295,7 @@
         <button class="btn hidden" id="goBtn">Watch with them</button>
         <button class="btn hidden" id="shareBtn">Watch this together</button>
         <button class="btn ghost-btn hidden" id="resyncBtn" title="Jump to where everyone is">⟳ Resync my video</button>
+        <button class="btn ghost-btn hidden" id="sideBtn">Chat and voice beside the video</button>
         <div class="chat hidden" id="chat"></div>
         <form id="form" class="hidden"><input id="input" placeholder="Message…" maxlength="500" autocomplete="off"><button class="send" title="Send">➜</button></form>
       </div>
@@ -282,11 +307,19 @@
   for (const type of ['keydown', 'keyup', 'keypress']) host.addEventListener(type, (e) => e.stopPropagation());
 
   let expanded = !watchId();
+  let wasJoined = false;
+  let goodbye = null; // the room just ended or you were removed: say so briefly, then disappear
   let unread = 0;
-  $('pill').onclick = () => { expanded = true; unread = 0; render(); scrollChat(); };
+  $('pill').onclick = () => {
+    // The sidebar is hidden: bring it back, rather than a second small chat.
+    if (hadSide && isOurTitle() && room.canOpenSide) { unread = 0; chrome.runtime.sendMessage({ type: 'open-side' }).catch(() => {}); return render(); }
+    openCard();
+  };
+  const openCard = () => { expanded = true; unread = 0; render(); scrollChat(); };
   $('collapse').onclick = () => { expanded = false; render(); };
   $('goBtn').onclick = goToRoomTitle;
   $('shareBtn').onclick = shareCurrent;
+  $('sideBtn').onclick = () => { chrome.runtime.sendMessage({ type: 'open-side' }).catch(() => {}); expanded = false; render(); };
   $('resyncBtn').onclick = async () => { if (await engine.resync()) toast('Resynced'); };
   $('form').onsubmit = (e) => {
     e.preventDefault();
@@ -310,6 +343,14 @@
   let chatRoomKey = ''; // which room those messages belong to
   function render(newChat = false) {
     const joined = Boolean(room?.joined);
+    if (wasJoined && !joined && room?.error) {
+      expanded = true;
+      goodbye = setTimeout(() => { goodbye = null; expanded = !watchId(); render(); }, 10000);
+    }
+    if (joined && goodbye) { clearTimeout(goodbye); goodbye = null; expanded = !watchId(); }
+    wasJoined = joined;
+    // Not in a room: stay out of the way completely.
+    host.style.display = joined || goodbye ? '' : 'none';
     const connected = inRoom();
     $('card').classList.toggle('hidden', !expanded);
     $('pill').classList.toggle('hidden', expanded);
@@ -319,6 +360,7 @@
       : connected ? `${room.members.length} in the room` : room.status === 'error' ? room.error : 'Connecting…';
 
     $('notJoined').classList.toggle('hidden', joined);
+    $('notJoined').textContent = room?.removedFrom ? `${room.error} To ask to come back, click the Couchline button in Chrome's toolbar.` : room?.error || 'Click the Couchline button in Chrome\'s toolbar and paste your invite link to join a room.';
     const media = room?.media;
     const siteMedia = connected && media?.kind === site.kind;
     $('now').classList.toggle('hidden', !connected || !media);
@@ -326,12 +368,14 @@
       $('nowTitle').textContent = media.title;
       const players = room.members.filter((m) => m.watching);
       const readyN = players.filter((m) => m.ready && !m.buffering).length;
-      $('nowState').textContent = media.kind !== site.kind ? 'Plays in the Couchline app or the Couchline player tab'
+      $('nowState').textContent = inPlayerTab() ? 'Playing in your Couchline player tab'
+        : media.kind !== site.kind ? 'Plays in the Couchline app or the Couchline player tab'
         : room.autoStart && !room.playback?.playing ? `Starts when everyone's ready · ${readyN}/${players.length}`
         : room.playback?.playing ? `Playing · ${readyN}/${players.length} in sync` : `Paused · ${readyN}/${players.length} ready`;
     }
-    $('goBtn').classList.toggle('hidden', !(siteMedia && roomWatchId() !== watchId()));
+    $('goBtn').classList.toggle('hidden', !(siteMedia && !inPlayerTab() && roomWatchId() !== watchId()));
     $('shareBtn').classList.toggle('hidden', !(connected && watchId() && roomWatchId() !== watchId()));
+    $('sideBtn').classList.toggle('hidden', !(connected && !IS_YT && room.canOpenSide));
     $('resyncBtn').classList.toggle('hidden', !(isOurTitle() && ready));
 
     $('chat').classList.toggle('hidden', !connected);

@@ -13,7 +13,7 @@ const lib = path.join(root, 'extension', 'lib');
 fs.rmSync(lib, { recursive: true, force: true });
 fs.mkdirSync(lib, { recursive: true });
 
-for (const f of ['sync.js', 'voice.js', 'subs.js', 'ui.js', 'app.js', 'roomcheck.js']) {
+for (const f of ['sync.js', 'voice.js', 'subs.js', 'ui.js', 'app.js', 'roomcheck.js', 'ytembed.js']) {
   fs.copyFileSync(src(`renderer/${f}`), path.join(lib, f));
 }
 // player.js imports hls.js from node_modules; point it at the copy in lib/.
@@ -28,7 +28,7 @@ fs.copyFileSync(src('renderer/styles.css'), path.join(lib, 'app.css'));
 let html = fs.readFileSync(src('renderer/index.html'), 'utf8');
 html = html
   .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\s*/s, '')
-  .replace(/<!-- =+ Welcome =+ -->[\s\S]*?<\/main>\s*/, '<main id="setup" class="screen setup hidden"><div class="setup-inner"><input id="name" hidden><input id="inviteInput" hidden><button id="hostBtn" hidden><span id="hostTitle"></span></button><button id="joinBtn" hidden></button><div id="binWarn" class="hidden"></div><div id="setupError" class="notice error hidden"></div></div></main>\n')
+  .replace(/<!-- =+ Welcome =+ -->[\s\S]*?<\/main>\s*/, '<main id="setup" class="screen setup hidden"><div class="setup-inner"><input id="name" hidden><input id="inviteInput" hidden><button id="hostBtn" hidden><span id="hostTitle"></span></button><button id="joinBtn" hidden></button><div id="binWarn" class="hidden"></div><div id="setupError" class="notice error hidden"></div><button id="rejoinBtn" class="btn primary hidden">Ask to rejoin</button></div></main>\n')
   .replace('<link rel="stylesheet" href="styles.css">', '<link rel="stylesheet" href="lib/app.css">\n  <link rel="stylesheet" href="player.css">')
   .replace('<script type="module" src="app.js"></script>', '<script type="module" src="player-boot.js"></script>')
   .replace('<title>Couchline</title>', '<title>Couchline player</title>');

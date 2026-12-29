@@ -162,14 +162,18 @@ export function initTopbar({ onPanelToggle, getPanelOpen }) {
   bar.addEventListener('pointerleave', () => scheduleHide());
 
   function closePop() { pop.classList.add('hidden'); $('settingsBtn').classList.remove('active'); scheduleHide(); }
-  $('settingsBtn').onclick = () => {
-    if (popOpen()) return closePop();
+  function openPop() {
+    const home = room.classList.contains('hidden');
+    pop.classList.toggle('home', home); // no top bar to hang from
+    $('setVoiceMuted').checked = store.get('voiceMuted') === '1';
+    $('setUpdates').checked = store.get('updates') !== '0';
     $('setPanel').checked = getPanelOpen();
     $('setChatToasts').checked = store.get('chatToasts') !== '0';
     pop.classList.remove('hidden');
     $('settingsBtn').classList.add('active');
-    reveal();
-  };
+    if (!home) reveal();
+  }
+  $('settingsBtn').onclick = () => (popOpen() ? closePop() : openPop());
   document.addEventListener('pointerdown', (e) => {
     if (popOpen() && !pop.contains(e.target) && !$('settingsBtn').contains(e.target)) closePop();
   });
@@ -178,8 +182,13 @@ export function initTopbar({ onPanelToggle, getPanelOpen }) {
   $('setPanel').onchange = () => onPanelToggle($('setPanel').checked);
   $('setChatToasts').onchange = () => store.set('chatToasts', $('setChatToasts').checked ? '1' : '0');
 
+  $('setVoiceMuted').onchange = () => store.set('voiceMuted', $('setVoiceMuted').checked ? '1' : '0');
+  $('setUpdates').onchange = () => store.set('updates', $('setUpdates').checked ? '1' : '0');
+
   setAuto(store.get('topbarAuto') === '1');
   return {
+    openSettings: openPop,
+    closeSettings: closePop,
     toggleAuto: () => setAuto(!room.classList.contains('topbar-auto'), true),
     isAuto: () => room.classList.contains('topbar-auto'),
     peek: () => { if (room.classList.contains('topbar-auto')) { reveal(); scheduleHide(1600); } },

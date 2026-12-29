@@ -15,6 +15,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [videoFile, outDir] = process.argv.slice(2);
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await Promise.resolve().then(fn).catch(() => false)) return true; await sleep(150); } return false; };
 const results = [];
 const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); };
 
@@ -63,6 +64,7 @@ async function friend(name) {
   const browser = await puppeteer.launch({
     executablePath: CHROME, headless: 'new', pipe: true,
     userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), `wp-chrome-${name}-`)),
+    ignoreDefaultArgs: ['--disable-extensions'],
     args: ['--enable-unsafe-extension-debugging', '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check'],
   });
   const cdp = await browser.target().createCDPSession();
@@ -97,8 +99,9 @@ try {
   await a.evaluate(() => document.getElementById('couchline-root').shadowRoot.getElementById('pill').click());
   await (await panel(a, '#shareBtn')).click();
   // Ben's tab should follow to the same title automatically.
-  await b.waitForFunction(() => location.pathname.startsWith('/watch/80000001'), { timeout: 8000 }).then(() => check('Ben followed Ana to the title'), () => check('Ben followed Ana to the title', false));
-  await sleep(6000);
+  check('Ben followed Ana to the title', await until(() => b.url().includes('/watch/80000001')));
+  // They start up to a second apart (loading times) and close the gap by speed.
+  await until(async () => { const x = await vstate(a), y = await vstate(b); return x.t > 2 && !x.paused && !y.paused && Math.abs(x.t - y.t) < 0.2; }, 15000);
   let sa = await vstate(a), sb = await vstate(b);
   check('auto-started for both, in sync', sa && sb && !sa.paused && !sb.paused && Math.abs(sa.t - sb.t) < 0.3,
     `Ana ${sa?.t.toFixed(2)} Ben ${sb?.t.toFixed(2)}`);
@@ -124,7 +127,7 @@ try {
 
   // Next episode autoplays for Ana (Netflix changes the URL in place) -> Ben follows.
   await a.evaluate(() => { history.pushState({}, '', '/watch/80000002'); document.querySelector('[data-uia="video-title"]').textContent = 'Fake Show: Episode 2'; const v = document.querySelector('video'); v.currentTime = 0; });
-  await b.waitForFunction(() => location.pathname.startsWith('/watch/80000002'), { timeout: 10000 }).then(() => check('next episode: Ben follows Ana'), () => check('next episode: Ben follows Ana', false));
+  check('next episode: Ben follows Ana', await until(() => b.url().includes('/watch/80000002')));
   await sleep(1000);
   check('popup shows the new title', (await ana.popup.evaluate(() => document.getElementById('nowTitle').textContent)).includes('Episode 2'));
 
