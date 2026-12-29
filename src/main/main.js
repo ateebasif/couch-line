@@ -9,6 +9,8 @@ import { Mpv } from './mpv.js';
 import { binaryStatus } from './binaries.js';
 import { resolveYouTube } from './youtube.js';
 import { ensureStremioServer, stopOurStremioServer } from './stremio.js';
+import { setupMenu, updateMenu } from './menu.js';
+import { checkForUpdate, downloadUrl } from './updates.js';
 import { searchTitles, listEpisodes, listSubtitles, fetchSubtitle } from './subtitles.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -138,7 +140,7 @@ ipcMain.handle('host:stop', () => stopHosting());
 
 // Confirm before closing the window / quitting while in a room.
 let roomState = { inRoom: false, isHost: false };
-ipcMain.handle('app:roomState', (_e, s) => { roomState = { inRoom: Boolean(s?.inRoom), isHost: Boolean(s?.isHost) }; });
+ipcMain.handle('app:roomState', (_e, s) => { roomState = { inRoom: Boolean(s?.inRoom), isHost: Boolean(s?.isHost) }; updateMenu(roomState); });
 function confirmClose(e) {
   if (!roomState.inRoom || process.env.COUCHLINE_SCREENSHOT) return;
   const choice = dialog.showMessageBoxSync(win, {
@@ -151,6 +153,30 @@ function confirmClose(e) {
   });
   if (choice === 1) e.preventDefault();
   else roomState.inRoom = false;
+}
+
+// ---------- updates ----------
+// Tests only: pretend GitHub, never in an installed app.
+const updateUrl = (!app.isPackaged && process.env.COUCHLINE_UPDATE_URL) || undefined;
+const lookForUpdate = () => checkForUpdate(app.getVersion(), { url: updateUrl });
+const openDownload = () => shell.openExternal(downloadUrl(process.platform));
+// Quiet check from the home screen. Skipped while developing.
+ipcMain.handle('updates:check', () => (app.isPackaged || updateUrl ? lookForUpdate().catch((e) => { log('update check', e.message); return null; }) : null));
+ipcMain.handle('updates:download', () => openDownload());
+async function checkFromMenu() {
+  const ask = (options) => (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  let u;
+  try { u = await lookForUpdate(); } catch (e) {
+    log('update check', e.message);
+    return ask({ type: 'warning', message: 'Couldn\'t check for updates', detail: 'GitHub didn\'t answer. Check your internet connection and try again.' });
+  }
+  if (!u.version) return ask({ type: 'info', message: 'You\'re up to date', detail: `Couchline ${u.current} is the newest version.` });
+  const { response } = await ask({
+    type: 'info', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1,
+    message: `Couchline ${u.version} is available`,
+    detail: `You have ${u.current}. The download opens in your browser. Quit Couchline before installing it${process.platform === 'darwin' ? ', then drag the new one into Applications' : ''}.`,
+  });
+  if (response === 0) openDownload();
 }
 ipcMain.handle('yt:resolve', (_e, url) => resolveYouTube(binaryStatus().ytdlp, String(url)));
 ipcMain.handle('stremio:ensure', () => ensureStremioServer({ log }));
@@ -193,6 +219,11 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin' && !FAKE_MEDIA) {
     systemPreferences.askForMediaAccess('microphone').catch(() => {});
   }
+  app.setAboutPanelOptions({
+    applicationName: 'Couchline', applicationVersion: app.getVersion(), version: '',
+    copyright: 'Watch Stremio, YouTube and Netflix together, in sync.',
+  });
+  setupMenu({ send: (id) => win?.webContents.send('menu', id), checkForUpdates: checkFromMenu });
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

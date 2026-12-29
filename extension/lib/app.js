@@ -1,9 +1,10 @@
 import { Clock, SyncEngine } from './sync.js';
 import { Voice } from './voice.js';
 import { HtmlPlayer } from './player.js';
+import { YouTubeEmbedPlayer, youTubeId } from './ytembed.js';
 import { initTooltips, boot, confirmDialog, initTopbar } from './ui.js';
 import { initSubtitles } from './subs.js';
-import { checkRoom, ENDED_MESSAGE } from './roomcheck.js';
+import { checkRoom, askToRejoin, ENDED_MESSAGE, REMOVED_MESSAGE } from './roomcheck.js';
 
 const $ = (id) => document.getElementById(id);
 const wp = window.wp;
@@ -22,13 +23,19 @@ const state = {
   leaving: false,
   reconnectDelay: 1000,
   duration: null,
-  playerMode: 'none', // 'html' (built-in) | 'mpv' (external window) | 'none'
+  playerMode: 'none', // 'html' (built-in) | 'youtube' (YouTube's embedded player) | 'mpv' (external window) | 'none'
+  ytTab: null,        // media version that has to play in a YouTube tab (can't be embedded)
+  ytTabReason: '',
+  ad: false,          // YouTube is showing an ad
+  ytOverlay: false,   // YouTube's own title and links are showing
+  blocked: false,     // Chrome wants a click before it plays sound
   forceMpv: null,     // media version the user chose to open in mpv
   playerReady: false,
   buffering: false,
   autoStart: false,
   error: null,
   settings: { waitForBuffering: true },
+  removed: [],        // people the host removed (host only): { id, name }
 };
 
 // ---------- helpers ----------
@@ -83,14 +90,18 @@ function el(tag, cls, text) {
 }
 
 // Netflix always plays in a browser tab (extension). Inside the extension,
-// YouTube does too: the YouTube tab is synced instead of the built-in player.
+// YouTube plays in YouTube's embedded player; videos whose owner doesn't allow
+// that play in a YouTube tab instead.
 const inExtension = wp.platform === 'extension';
-const isExternal = (m) => Boolean(m) && (m.kind === 'netflix' || (inExtension && m.kind === 'youtube'));
+const sidePanel = Boolean(wp.sidePanel); // the room without a video, beside Netflix
+const isExternal = (m) => Boolean(m) && (sidePanel || m.kind === 'netflix' || (inExtension && m.kind === 'youtube' && state.ytTab === m.version));
+const playsInPage = () => state.playerMode === 'html' || state.playerMode === 'youtube';
 
 // ---------- players + sync ----------
 const clock = new Clock();
 const video = $('video');
 const htmlPlayer = new HtmlPlayer(video, (ev) => onPlayerEvent('html', ev));
+const ytPlayer = inExtension ? new YouTubeEmbedPlayer(video, (ev) => onPlayerEvent('youtube', ev)) : null;
 const mpvPlayer = {
   getState: () => wp.mpv.getState(),
   setPause: (p) => wp.mpv.setPause(p),
@@ -117,8 +128,8 @@ const subs = initSubtitles({
   wp, send, toast: (t) => toast(t),
   getMedia: () => state.media,
   getBase: () => state.base,
-  getTime: () => Math.max(0, video.currentTime - htmlPlayer.offset),
-  isActive: () => state.playerMode === 'html' && state.playerReady,
+  getTime: () => (state.playerMode === 'youtube' ? ytPlayer.time() : Math.max(0, video.currentTime - htmlPlayer.offset)),
+  isActive: () => playsInPage() && state.playerReady,
 });
 
 function sendStatus() {
@@ -133,21 +144,53 @@ function onNet({ mbps, need }) {
 }
 const tooSlow = (net) => Boolean(net && net.mbps < net.need * 1.2);
 // Locked controls: only the host and people they pick can play, pause, skip or load.
-const canIControl = () => !state.settings?.hostOnly || state.isHost || Boolean(state.members.find((m) => m.id === state.myId)?.canControl);
-const LOCKED_TEXT = 'The host has locked the controls. Ask them to give you control.';
+const canControl = (m) => Boolean(m?.isHost || m?.coHost) || (state.settings?.hostOnly ? Boolean(m?.canControl) : !m?.blocked);
+const canIControl = () => state.isHost || canControl(state.members.find((m) => m.id === state.myId));
+// The host, or a co-host they picked: may lock controls, remove people and so on.
+const iManage = () => state.isHost || Boolean(state.members.find((m) => m.id === state.myId)?.coHost);
+const LOCKED_TEXT = 'The host controls playback. Ask them to give you control.';
+// For our own buttons: say why instead of moving the video and being put back.
+function mayControl() { if (canIControl()) return true; toast(LOCKED_TEXT); return false; }
+let couldControl = true;
+function onControlChange() {
+  const can = canIControl();
+  if (can === couldControl) return;
+  couldControl = can;
+  toast(can ? 'You can control playback again.' : 'The host now controls playback. Volume and subtitles are still yours.');
+  renderStage(); renderSyncMenu();
+}
+// Random id for this install, so the host's choices about you survive a reconnect.
+function deviceId() {
+  let id = store.get('device');
+  if (!id) { id = crypto.randomUUID(); store.set('device', id); }
+  return id;
+}
 const QUALITY_NAMES = { 1920: '1080p', 1280: '720p', 854: '480p' };
 
 function onPlayerEvent(mode, ev) {
   if (mode !== state.playerMode) return;
   switch (ev.type) {
     case 'ready':
-      state.playerReady = true; state.buffering = false; state.error = null;
+      state.playerReady = true; state.buffering = false; state.error = null; state.ad = false;
       engine.setReady(true); sendStatus(); renderStage();
       break;
     case 'pause': engine.onLocalPause(ev.value); break;
     case 'user-seek': engine.onLocalSeek(ev.time); break;
     case 'buffering': state.buffering = ev.value; sendStatus(); renderStage(); break;
     case 'net': onNet(ev); break;
+    // An ad (YouTube): the room waits like it does for buffering, 'ready' follows when it's over.
+    case 'ad':
+      state.ad = ev.value;
+      if (ev.value) { state.playerReady = false; state.buffering = true; engine.setReady(false); sendStatus(); }
+      renderStage();
+      break;
+    case 'blocked': if (!state.blocked) { state.blocked = true; renderStage(); } break;
+    case 'playing': if (state.blocked) { state.blocked = false; renderStage(); } break;
+    case 'unavailable': playInYouTubeTab(ev.text); break;
+    case 'overlay': state.ytOverlay = ev.value; renderStage(); break;
+    case 'activity': wake(); break;
+    case 'dblclick': toggleFullscreen(); break;
+    case 'key': onKey(ev.key); break;
     case 'closed':
       state.playerReady = false; state.loadedVersion = null;
       engine.setReady(false); sendStatus(); renderStage();
@@ -184,7 +227,7 @@ function connect() {
     state.reconnectDelay = 1000;
     state.lastAlive = Date.now();
     boot.step('sync');
-    ws.send(JSON.stringify({ type: 'hello', key: state.secret, name: myName(), hostToken: state.hostToken }));
+    ws.send(JSON.stringify({ type: 'hello', key: state.secret, name: myName(), device: deviceId(), hostToken: state.hostToken }));
     let n = 0;
     const ping = () => send({ type: 'ping', t: Date.now() });
     const burst = setInterval(() => { ping(); if (++n >= 5) clearInterval(burst); }, 250);
@@ -197,6 +240,7 @@ function connect() {
   ws.onclose = (e) => {
     clearInterval(pingTimer);
     if (state.ws !== ws || state.leaving) return;
+    if (state.kicked || e.code === 4005) { state.kicked = false; leaveRoom({ keepOpen: true }); return showRemoved({ base: state.base, secret: state.secret, name: myName() }); }
     if (e.code === 4003) { leaveRoom({ keepOpen: true }); return showSetupError('That invite link is not valid (or the room was restarted).'); }
     if (e.code === 4000) { leaveRoom({ keepOpen: true }); return showSetupError('The host closed the room.'); }
     if (e.code === 4002) { leaveRoom({ keepOpen: true }); return showSetupError(ENDED_MESSAGE); }
@@ -236,6 +280,9 @@ function onMessage(msg) {
       state.isHost = msg.isHost;
       state.autoStart = Boolean(msg.autoStart);
       if (msg.settings) state.settings = msg.settings;
+      state.members = msg.members;
+      state.removed = [];
+      couldControl = canIControl();
       renderSyncMenu();
       clock.sample(Date.now() - 1, msg.serverTime, Date.now());
       setConn('ok', state.isHost ? 'You are hosting' : 'Connected');
@@ -249,6 +296,7 @@ function onMessage(msg) {
       applyMedia(msg.media, msg.playback);
       subs.update(msg.subtitles);
       renderLoadForm();
+      wp.takeVoice?.().then(async (v) => { if (v && !voice.active) { await voice.join(); if (v.muted) voice.setMuted(true); } }).catch((e) => console.warn('voice', e.message));
       if (voice.active) { voice.leave(false); renderVoice(); } // voice resets after a reconnect
       break;
     case 'pong': clock.sample(msg.t, msg.serverTime); break;
@@ -260,7 +308,15 @@ function onMessage(msg) {
       subs.update(msg.subtitles);
       break;
     case 'subs': subs.update(msg.subtitles, msg.added); break;
-    case 'settings': state.settings = msg.settings; renderSyncMenu(); renderPeople(); break;
+    case 'settings': state.settings = msg.settings; renderSyncMenu(); renderPeople(); onControlChange(); break;
+    case 'removed': state.kicked = true; break; // the connection closes next
+    case 'removed-list': {
+      const asking = msg.removed.find((p) => p.asking && !state.removed.find((o) => o.id === p.id)?.asking);
+      state.removed = msg.removed;
+      renderPeople();
+      if (asking) toast(`${asking.name} asks to rejoin. Answer in the People tab.`);
+      break;
+    }
     case 'playback': {
       const wasPlaying = engine.playback?.playing;
       state.autoStart = Boolean(msg.autoStart);
@@ -333,14 +389,24 @@ function mpvUrl(media) {
   return media.shared ? state.base + media.path : media.url;
 }
 
+// This video can't play in the page (its owner doesn't allow it, or YouTube
+// didn't load): offer a YouTube tab, kept in sync by the extension.
+function playInYouTubeTab(reason) {
+  state.ytTab = state.media?.version ?? null;
+  state.ytTabReason = reason || '';
+  loadIntoPlayer();
+}
+
 async function loadIntoPlayer() {
   const media = state.media;
   if (!media) return;
   const version = media.version;
   state.loadedVersion = version;
   state.playerReady = false; state.duration = null; state.error = null; state.buffering = false; state.net = null;
+  state.ad = false; state.blocked = false; state.ytOverlay = false;
   engine.setReady(false);
   htmlPlayer.unload();
+  ytPlayer?.unload();
   await wp.mpv.stop().catch(() => {});
 
   if (inExtension && !isExternal(media) && !media.shared && /^(stremio|video)$/.test(media.kind) && /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(media.url || '')) {
@@ -349,11 +415,23 @@ async function loadIntoPlayer() {
     sendStatus(); renderStage();
     return;
   }
+  const ytId = inExtension && !sidePanel && media.kind === 'youtube' ? youTubeId(media.url) : null;
+  if (inExtension && !sidePanel && media.kind === 'youtube' && !ytId) { state.ytTab = version; state.ytTabReason = ''; }
+  if (inExtension) wp.setYouTubeTab(state.ytTab === version ? version : null);
   if (isExternal(media)) {
-    // Netflix (and YouTube in the extension) plays in its own browser tab; this is just a remote.
+    // Netflix (and some YouTube videos in the extension) plays in its own browser tab; this is just a remote.
     state.playerMode = 'none';
     sendStatus();
     renderStage();
+    return;
+  }
+
+  if (ytId) {
+    state.playerMode = 'youtube';
+    engine.player = ytPlayer;
+    sendStatus();
+    renderStage();
+    ytPlayer.load(ytId);
     return;
   }
 
@@ -412,15 +490,45 @@ function isPlayerFor(member) {
 }
 
 function setMembers(members) {
+  const was = state.members.find((m) => m.id === state.myId);
+  const now = members.find((m) => m.id === state.myId);
   state.members = members;
   voice.syncMembers(members);
   renderPeople();
+  renderSyncMenu();
+  onControlChange();
+  if (was && now && Boolean(was.coHost) !== Boolean(now.coHost)) {
+    toast(now.coHost ? 'You\'re a co-host now. Your controls are in the People tab.' : 'You\'re no longer a co-host.');
+  }
 }
 
 function renderPeople() {
   const ul = $('people');
   ul.textContent = '';
+  const locked = Boolean(state.settings?.hostOnly);
+  const manage = iManage();
+  $('controlCard').classList.toggle('hidden', !manage);
+  for (const b of $('controlSeg').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.lock === '1') === locked);
+  $('controlHint').textContent = locked ? 'Only you and the people you pick can play, pause, skip or change the video.' : 'Anyone can play, pause, skip and change the video, except people you block.';
   $('peopleCount').textContent = String(state.members.length);
+  // Someone waiting to be let back in goes first, so the host can't miss them.
+  const asking = manage ? state.removed.filter((p) => p.asking) : [];
+  $('peopleCount').classList.toggle('asking', asking.length > 0);
+  const removedRow = (p) => {
+    const li = el('li', `person removed${p.asking ? ' asking' : ''}`);
+    const info = el('div', 'person-info');
+    info.append(el('span', 'person-name', p.name), el('span', 'person-sub', p.asking ? 'Asks to rejoin' : 'Removed'));
+    const yes = el('button', 'person-btn', p.asking ? 'Let in' : 'Let back in');
+    yes.onclick = () => send({ type: 'let-back', id: p.id });
+    li.append(info, yes);
+    if (p.asking) {
+      const no = el('button', 'person-btn danger', 'No');
+      no.onclick = () => send({ type: 'let-back', id: p.id, allow: false });
+      li.append(no);
+    }
+    ul.append(li);
+  };
+  asking.forEach(removedRow);
   for (const m of state.members) {
     const li = el('li', 'person');
     const av = el('div', 'avatar', (m.name[0] || '?').toUpperCase());
@@ -437,9 +545,12 @@ function renderPeople() {
     }
     const info = el('div', 'person-info');
     info.append(el('span', 'person-name', m.name + (m.id === state.myId ? ' (you)' : '')));
-    const where = m.client === 'extension' ? 'Browser extension' : 'App';
+    const where = m.client === 'extension' ? 'Browser' : 'App';
     const voiceFailed = m.voice && m.id !== state.myId && voice.active && voice.peerState(m.id) === 'failed';
     const sub = [m.voice ? (voiceFailed ? "Voice can't connect" : m.muted ? 'In voice · muted' : 'In voice') : (m.chrome ? 'App + Chrome' : where)];
+    if (m.coHost) sub.unshift('Co-host');
+    if (!m.isHost && !m.coHost && locked && m.canControl) sub.push('Can control');
+    if (!m.isHost && !m.coHost && !locked && m.blocked) sub.push('Controls blocked');
     const showNet = m.net && state.media && isPlayerFor(m, state.media);
     if (showNet) sub.push(tooSlow(m.net) ? `${m.net.mbps} Mbps, needs ${m.net.need}` : `${m.net.mbps} Mbps`);
     const subEl = el('span', `person-sub${showNet && tooSlow(m.net) ? ' warn' : ''}`, sub.join(' · '));
@@ -447,20 +558,35 @@ function renderPeople() {
     info.append(subEl);
     li.append(av, info);
     if (m.isHost) li.append(el('span', 'tag', 'Host'));
-    if (state.settings?.hostOnly && !m.isHost && m.canControl) li.append(el('span', 'tag ctl', 'Can control'));
-    if (state.settings?.hostOnly && state.isHost && !m.isHost) {
-      const b = el('button', 'person-btn', m.canControl ? 'Take back' : 'Give control');
-      b.title = m.canControl ? `${m.name} can play, pause and skip. Click to take that back.` : `Let ${m.name} play, pause, skip and change the video.`;
-      b.onclick = () => send({ type: 'grant-control', id: m.id, allow: !m.canControl });
-      li.append(b);
-    }
     if (m.client === 'extension') li.append(el('span', 'tag chrome', 'Chrome'));
     if (state.media && isPlayerFor(m, state.media)) {
       if (m.buffering) li.append(el('span', 'state warn', 'Buffering'));
       else li.append(el('span', `state ${m.ready ? 'ok' : 'warn'}`, m.ready ? 'Ready' : 'Loading'));
     }
+    if (manage && !m.isHost && m.id !== state.myId && (state.isHost || !m.coHost)) {
+      const can = canControl(m);
+      const row = el('div', 'person-actions');
+      const b = el('button', 'person-btn', can ? (locked ? 'Take back control' : 'Block controls') : 'Give control');
+      b.title = can ? `Stop ${m.name} from playing, pausing, skipping or changing the video.` : `Let ${m.name} play, pause, skip and change the video.`;
+      b.onclick = () => send({ type: 'grant-control', id: m.id, allow: !can });
+      const r = el('button', 'person-btn danger', 'Remove');
+      r.title = `Remove ${m.name} from the room`;
+      r.onclick = async () => {
+        if (await confirmDialog({ title: `Remove ${m.name}?`, text: `They leave the room now and can't rejoin with this link from the same app or browser, unless you let them back in.`, yes: 'Remove', no: 'Cancel' })) send({ type: 'remove', id: m.id });
+      };
+      if (!m.coHost) row.append(b); // co-hosts always have control
+      if (state.isHost) {
+        const c = el('button', 'person-btn', m.coHost ? 'Stop co-hosting' : 'Make co-host');
+        c.title = m.coHost ? `${m.name} goes back to being a normal guest.` : `${m.name} can then choose who controls playback, remove people and let them back in. The room still runs on your computer.`;
+        c.onclick = () => send({ type: 'co-host', id: m.id, allow: !m.coHost });
+        row.append(c);
+      }
+      row.append(r);
+      li.append(row);
+    }
     ul.append(li);
   }
+  if (manage) state.removed.filter((p) => !p.asking).forEach(removedRow);
   renderReady();
 }
 
@@ -512,7 +638,7 @@ function renderStage() {
     $('nfBadge').textContent = yt ? '▶' : 'N';
     $('nfBadge').classList.toggle('yt', yt);
     $('nfSub').textContent = inExtension
-      ? `Plays in a ${yt ? 'YouTube' : 'Netflix'} tab, kept in sync by the Couchline extension. Chat and voice stay here, and the play button below controls everyone.`
+      ? `${yt ? `This video can't play inside Couchline${state.ytTabReason ? ` (YouTube says: "${state.ytTabReason}")` : ''}. It plays` : 'Plays'} in a ${yt ? 'YouTube' : 'Netflix'} tab, kept in sync by the Couchline extension. Chat and voice stay here, and the play button below controls everyone.`
       : 'Playing on Netflix in Chrome with the Couchline extension. Chat and voice stay here. The play button below controls everyone.';
     $('openTabBtn').classList.toggle('hidden', !inExtension);
     const meInChrome = state.members.find((x) => x.id === state.myId)?.chrome;
@@ -524,19 +650,29 @@ function renderStage() {
       : 'Netflix only plays in a browser. Click Watch in Chrome: the Couchline extension opens it and keeps it in sync. Chat and voice stay here.';
     $('openTabBtn').textContent = yt ? 'Open the YouTube tab' : 'Open the Netflix tab';
   }
+  if (m?.kind === 'netflix' && wp.netflixHere) {
+    $('nfSub').textContent = 'Netflix opens right here in this tab, with chat, people and voice beside it. You need your own Netflix account.';
+    $('openTabBtn').textContent = 'Watch on Netflix';
+  }
   $('nowTitle').textContent = m ? m.title : '';
+  $('sideTitle').textContent = m ? m.title : 'Nothing playing yet';
 
   const playing = Boolean(engine.playback?.playing);
   $('playBtn').classList.toggle('playing', playing);
-  $('ccBtn').classList.toggle('hidden', !m || isExternal(m) || state.playerMode !== 'html');
+  const can = canIControl();
+  $('playBtn').disabled = !can;
+  $('newBtn').disabled = !can;
+  $('ccBtn').classList.toggle('hidden', !m || isExternal(m) || !playsInPage());
   $('mpvBtn').classList.toggle('hidden', inExtension);
-  const canSeek = Boolean(m) && !isExternal(m) && Boolean(state.duration);
+  const canSeek = can && Boolean(m) && !isExternal(m) && Boolean(state.duration);
   $('seekbar').classList.toggle('disabled', !canSeek);
   $('backBtn').disabled = !canSeek;
   $('fwdBtn').disabled = !canSeek;
 
   // Center message: loading / error / external player
-  if (!m || isExternal(m)) setMsg('');
+  stage.classList.toggle('yt-overlay', state.playerMode === 'youtube' && state.playerReady && (!playing || state.ytOverlay));
+  $('stageMsg').classList.toggle('click-start', state.blocked);
+  if (!m || isExternal(m) || state.ad) setMsg('');
   else if (state.error) setMsg(state.error, { actions: true });
   else if (state.playerMode === 'mpv') setMsg(state.playerReady ? 'Playing in the mpv window. These controls still work for everyone.' : 'Opening mpv…', { spinner: !state.playerReady });
   else if (!state.playerReady) {
@@ -545,11 +681,13 @@ function renderStage() {
       : m.kind === 'stremio' ? (m.shared && !state.isHost ? 'Connecting to the host\'s Stremio…' : 'Preparing the stream with Stremio…')
       : 'Loading video…';
     setMsg(label, { spinner: true });
-  } else if (state.buffering && playing) setMsg('Buffering…', { spinner: true });
+  } else if (state.blocked && playing) setMsg('Click to start watching');
+  else if (state.buffering && playing) setMsg('Buffering…', { spinner: true });
   else setMsg('');
 
-  const showBig = Boolean(m) && !playing && (isExternal(m) || state.playerReady) && !state.error;
-  $('bigPlay').classList.toggle('hidden', !showBig);
+  const showBig = can && Boolean(m) && !playing && (isExternal(m) || state.playerReady) && !state.error;
+  // The Netflix/YouTube tab screen has its own text and button in the middle.
+  $('bigPlay').classList.toggle('hidden', !showBig || isExternal(m));
   $('bigPlay').title = state.autoStart ? 'Start now for everyone' : 'Play for everyone';
   if (!playing) stage.classList.remove('idle-ui');
   renderReady();
@@ -578,6 +716,7 @@ function placeLoadForm() {
   else if (form.parentElement !== $('modalSlot')) $('modalSlot').append(form);
 }
 function openLoad() {
+  if (!mayControl()) return;
   placeLoadForm();
   if (state.media) $('loadModal').classList.remove('hidden');
   setTimeout(() => $('urlInput').focus(), 30);
@@ -633,15 +772,54 @@ for (const t of document.querySelectorAll('.tab')) {
   };
 }
 
+// Removed by the host: offer to ask them to be let back in.
+let rejoinTry = 0; // changes when the person does something else, which stops the asking
+function showRemoved(from) {
+  showSetupError(REMOVED_MESSAGE);
+  const btn = $('rejoinBtn');
+  btn.classList.remove('hidden');
+  $('toast').classList.add('hidden'); // it would cover the button
+  btn.scrollIntoView({ block: 'nearest' });
+  btn.onclick = async () => {
+    const mine = ++rejoinTry;
+    btn.disabled = true;
+    btn.textContent = 'Waiting for the host to let you in…';
+    const device = wp.device ? await wp.device() : deviceId();
+    const answer = await askToRejoin(from.base, from.secret, device, () => mine !== rejoinTry);
+    if (mine !== rejoinTry) return;
+    if (answer === 'no') return showSetupError('The host said no to letting you back in.');
+    if (answer === 'ended') return showSetupError(ENDED_MESSAGE);
+    btn.classList.add('hidden');
+    await wp.rejoin?.(from);
+    Object.assign(state, { base: from.base, secret: from.secret, hostToken: null });
+    if (!inExtension) boot.show('Joining the room', [{ id: 'connect', text: 'Reaching the room…' }, { id: 'sync', text: 'Syncing with everyone' }], { onCancel: () => leaveRoom() });
+    enterRoom();
+  };
+}
+function stopAsking() {
+  rejoinTry += 1;
+  $('rejoinBtn').classList.add('hidden');
+  $('rejoinBtn').disabled = false;
+  $('rejoinBtn').textContent = 'Ask to rejoin';
+}
 function showSetupError(text) {
   show('setup');
+  stopAsking();
   $('setupError').textContent = text;
   $('setupError').classList.remove('hidden');
 }
 
 // ---------- side panel: toggle + resize ----------
-let panelOpen = store.get('panelOpen') !== '0';
+let panelOpen = sidePanel || store.get('panelOpen') !== '0';
+// Beside Netflix the panel is Chrome's: hiding it closes this page. The Couchline
+// pill on the video brings it back. Voice runs in this page, so it stops too.
+async function hideSidePanel() {
+  if (voice.active && !(await confirmDialog({ title: 'Hide the sidebar?', text: 'Voice chat runs in the sidebar, so you\'ll leave the call until you open it again.', yes: 'Hide and leave voice', no: 'Cancel' }))) return;
+  if (voice.active) voice.leave();
+  window.close();
+}
 function setPanel(open) {
+  if (sidePanel && !open) return hideSidePanel();
   panelOpen = open;
   store.set('panelOpen', open ? '1' : '0');
   $('roomBody').classList.toggle('no-panel', !open);
@@ -711,7 +889,7 @@ function renderSyncMenu() {
       : `Your connection: ${state.net.mbps} Mbps (video needs about ${state.net.need})`;
     net.classList.toggle('warn', tooSlow(state.net));
   }
-  $('hostOnlyRow').classList.toggle('hidden', !state.isHost);
+  $('hostOnlyRow').classList.toggle('hidden', !iManage());
   $('hostOnlyChk').checked = Boolean(state.settings?.hostOnly);
   $('lockedNote').classList.toggle('hidden', canIControl());
   $('waitBufChk').disabled = !canIControl();
@@ -732,7 +910,7 @@ async function resyncMe() {
   if (await engine.resync()) flash('⟳  Resynced'); else toast('Your video is still loading.');
 }
 async function everyoneToMe() {
-  if (!state.media) return;
+  if (!state.media || !mayControl()) return;
   let t = engine.expected();
   if (!isExternal(state.media) && state.playerReady) {
     const st = await engine.player.getState().catch(() => null);
@@ -747,19 +925,20 @@ $('syncMeBtn').onclick = resyncMe;
 $('syncAllBtn').onclick = everyoneToMe;
 $('waitBufChk').onchange = () => send({ type: 'settings', waitForBuffering: $('waitBufChk').checked });
 $('hostOnlyChk').onchange = () => send({ type: 'settings', hostOnly: $('hostOnlyChk').checked });
+for (const b of $('controlSeg').querySelectorAll('button')) b.onclick = () => send({ type: 'settings', hostOnly: b.dataset.lock === '1' });
 $('chromeBtn').onclick = () => send({ type: 'pair-code' });
 setInterval(() => { if (!$('syncMenu').classList.contains('hidden')) renderSyncMenu(); }, 500);
 
 // ---------- player controls ----------
 function togglePlay() {
-  if (!state.media) return;
+  if (!state.media || !mayControl()) return;
   const willPlay = !engine.playback?.playing;
   engine.requestPlayPause();
   flash(willPlay ? '▶  Play' : '❚❚  Pause');
   renderStage();
 }
 function skip(delta) {
-  if (!state.media || isExternal(state.media) || !state.duration) return;
+  if (!state.media || isExternal(state.media) || !state.duration || !mayControl()) return;
   const t = Math.min(state.duration - 1, Math.max(0, engine.expected() + delta));
   engine.requestSeek(t);
   flash(delta > 0 ? `+${delta}s` : `−${-delta}s`);
@@ -791,7 +970,7 @@ seekbar.addEventListener('pointermove', (e) => {
 });
 seekbar.addEventListener('pointerleave', () => { if (!dragging) $('seekTip').classList.add('hidden'); });
 seekbar.addEventListener('pointerdown', (e) => {
-  if (!state.duration) return;
+  if (!state.duration || !mayControl()) return;
   dragging = true;
   seekbar.classList.add('drag');
   seekbar.setPointerCapture(e.pointerId);
@@ -820,6 +999,7 @@ function setSeekUi(time, bufferedEnd) {
 const vol = $('volume');
 function applyVolume() {
   video.volume = Number(vol.value);
+  ytPlayer?.setVolume({ volume: video.volume, muted: video.muted });
   vol.style.setProperty('--p', `${Number(vol.value) * 100}%`);
   $('muteBtn2').classList.toggle('muted', video.muted || video.volume === 0);
 }
@@ -861,22 +1041,25 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('loadModal').classList.contains('hidden')) { $('loadModal').classList.add('hidden'); return; }
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range';
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  const k = e.key.toLowerCase();
-  if (k === ' ' || k === 'k') { e.preventDefault(); togglePlay(); }
-  else if (k === 'arrowleft' || k === 'j') { e.preventDefault(); skip(-10); }
-  else if (k === 'arrowright' || k === 'l') { e.preventDefault(); skip(10); }
-  else if (k === 'arrowup') { e.preventDefault(); vol.value = String(Math.min(1, Number(vol.value) + 0.1)); vol.oninput(); flash(`Volume ${Math.round(video.volume * 100)}%`); }
-  else if (k === 'arrowdown') { e.preventDefault(); vol.value = String(Math.max(0, Number(vol.value) - 0.1)); vol.oninput(); flash(`Volume ${Math.round(video.volume * 100)}%`); }
+  onKey(e.key, e);
+});
+function onKey(key, e) {
+  const k = key.toLowerCase();
+  if (k === ' ' || k === 'k') { e?.preventDefault(); togglePlay(); }
+  else if (k === 'arrowleft' || k === 'j') { e?.preventDefault(); skip(-10); }
+  else if (k === 'arrowright' || k === 'l') { e?.preventDefault(); skip(10); }
+  else if (k === 'arrowup') { e?.preventDefault(); vol.value = String(Math.min(1, Number(vol.value) + 0.1)); vol.oninput(); flash(`Volume ${Math.round(video.volume * 100)}%`); }
+  else if (k === 'arrowdown') { e?.preventDefault(); vol.value = String(Math.max(0, Number(vol.value) - 0.1)); vol.oninput(); flash(`Volume ${Math.round(video.volume * 100)}%`); }
   else if (k === 'f') toggleFullscreen();
   else if (k === 'm') toggleMute();
   else if (k === 'c') setPanel(!panelOpen);
   else if (k === 't') { topbar.toggleAuto(); toast(topbar.isAuto() ? 'Top bar hides automatically. Move the mouse to the top to show it.' : 'Top bar always visible'); }
-  else if (k === 'n') { e.preventDefault(); openLoad(); }
-  else if (k === 's') { if (state.media && state.playerMode === 'html') subs.toggle(); }
+  else if (k === 'n') { e?.preventDefault(); openLoad(); }
+  else if (k === 's') { if (state.media && playsInPage()) subs.toggle(); }
   else if (k === 'r') resyncMe();
   else return;
   wake();
-});
+}
 
 // macOS/Windows media keys
 if ('mediaSession' in navigator) {
@@ -890,8 +1073,10 @@ $('mpvBtn').onclick = () => { state.forceMpv = state.media?.version; loadIntoPla
 
 // ---------- room lifecycle ----------
 function enterRoom() {
+  stopAsking();
   state.leaving = false;
   state.failures = 0;
+  state.kicked = false;
   state.everJoined = false;
   $('setupError').classList.add('hidden');
   show('room');
@@ -913,6 +1098,7 @@ async function leaveRoom({ keepOpen = false } = {}) {
   state.media = null; state.loadedVersion = null; state.playerReady = false; state.playerMode = 'none';
   engine.setReady(false); engine.playback = null;
   htmlPlayer.unload();
+  ytPlayer?.unload();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   await wp.mpv.stop().catch(() => {});
   if (state.hostToken) await wp.host.stop().catch(() => {});
@@ -926,6 +1112,7 @@ async function leaveRoom({ keepOpen = false } = {}) {
 wp.host.onProgress((stage) => boot.step(stage));
 
 $('hostBtn').onclick = async () => {
+  stopAsking();
   store.set('name', myName());
   $('hostBtn').disabled = true;
   $('hostTitle').textContent = 'Starting your room…';
@@ -970,6 +1157,7 @@ $('hostBtn').onclick = async () => {
 $('joinBtn').onclick = async () => {
   const inv = parseInvite($('inviteInput').value);
   if (!inv) return showSetupError('Paste the full invite link your host sent you.');
+  stopAsking();
   // A closed room's link: say so straight away instead of trying to connect.
   if (!inExtension && (await checkRoom(inv.base, inv.secret)) === 'ended') return showSetupError(ENDED_MESSAGE);
   store.set('name', myName());
@@ -1041,7 +1229,7 @@ $('loadForm').onsubmit = async (e) => {
 
 $('voiceBtn').onclick = async () => {
   if (voice.active) return voice.leave();
-  try { await voice.join(); } catch (e) { toast(`Microphone not available: ${e.message}`); }
+  try { await wp.prepareMic?.(); await voice.join(); if (store.get('voiceMuted') === '1') voice.setMuted(true); } catch (e) { toast(`Microphone not available: ${e.message}`); }
 };
 $('muteBtn').onclick = () => voice.setMuted(!voice.muted);
 
@@ -1074,16 +1262,51 @@ setInterval(async () => {
     renderStage();
   }
   const pos = typeof st.time === 'number' ? st.time : 0;
-  if (!dragging) setSeekUi(pos, state.playerMode === 'html' ? htmlPlayer.bufferedEnd() : null);
+  if (!dragging) setSeekUi(pos, playsInPage() ? engine.player.bufferedEnd() : null);
   $('timeDur').textContent = fmt(state.duration);
   const drift = engine.playback ? pos - engine.expected() : 0;
   $('syncInfo').textContent = engine.playback?.playing && Math.abs(drift) > 0.4 ? `Syncing ${drift > 0 ? '+' : ''}${drift.toFixed(1)}s` : '';
 }, 250);
 
+// ---------- menu bar and updates (app only) ----------
+$('setUpdatesRow').classList.toggle('hidden', inExtension);
+async function joinCopied() {
+  const text = (await wp.paste()).trim();
+  if (!parseInvite(text)) { $('inviteInput').focus(); return toast('Copy the invite link your host sent you, then try again.'); }
+  $('inviteInput').value = text;
+  $('joinBtn').click();
+}
+const roomActions = {
+  'new-video': () => { if (mayControl()) openLoad(); },
+  'copy-invite': () => state.inviteLink && copyInvite(),
+  leave: () => $('leaveBtn').click(),
+  play: () => togglePlay(),
+  resync: () => resyncMe(),
+  mute: () => toggleMute(),
+  sidebar: () => setPanel(!panelOpen),
+};
+wp.onMenu?.((id) => {
+  if (id === 'settings' || id === 'shortcuts') return topbar.openSettings();
+  topbar.closeSettings();
+  const inRoom = !$('room').classList.contains('hidden');
+  if (inRoom) return roomActions[id]?.();
+  if (id === 'host' && !$('hostBtn').disabled) $('hostBtn').click();
+  if (id === 'join') joinCopied();
+});
+if (wp.updates && store.get('updates') !== '0') {
+  wp.updates.check().then((u) => {
+    if (!u?.version) return;
+    $('updateText').textContent = `Couchline ${u.version} is available. You have ${u.current}.`;
+    $('updateBar').classList.remove('hidden');
+  });
+  $('updateBtn').onclick = () => wp.updates.download();
+}
+
 // ---------- startup ----------
 $('name').value = store.get('name') || '';
 if (wp.autoJoin) {
   wp.autoJoin().then((j) => {
+    if (j?.removedFrom) return showRemoved(j.removedFrom);
     if (!j || j.error) return showSetupError(j?.error || 'Join a room first: click the Couchline button in Chrome\'s toolbar and paste an invite link.');
     $('name').value = j.name; state.base = j.base; state.secret = j.secret; state.hostToken = null;
     enterRoom();

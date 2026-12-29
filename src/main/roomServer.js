@@ -44,6 +44,21 @@ const JOIN_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><m
 </style></head><body><div class="card">
   <div class="logo"><svg viewBox="214 300 596 440" width="40" height="30"><defs><mask id="m"><rect width="1024" height="1024" fill="#fff"/><path d="M 478 392 C 478 376 494 367 508 375 L 572 418 C 584 426 584 444 572 452 L 508 495 C 494 503 478 494 478 478 Z" fill="#000"/></mask></defs><g fill="#fff" mask="url(#m)"><rect x="302" y="318" width="420" height="250" rx="78"/><rect x="226" y="462" width="124" height="214" rx="62"/><rect x="674" y="462" width="124" height="214" rx="62"/><rect x="318" y="560" width="388" height="116" rx="34"/><rect x="268" y="660" width="44" height="66" rx="18"/><rect x="712" y="660" width="44" height="66" rx="18"/></g></svg></div>
   <h1>You're invited to watch together</h1>
+  <div class="opt" id="now" hidden><b id="nowTitle"></b><p id="nowNote"></p></div>
+  <script>
+    // What the room is watching, kept up to date while this page is open.
+    async function showNow() {
+      const r = await fetch('/api/room/' + location.pathname.split('/').pop(), { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+      if (!r) return;
+      const note = { netflix: 'This plays on Netflix in Chrome, so you need the Couchline extension and your own Netflix account.' }[r.kind] || '';
+      document.getElementById('nowTitle').textContent = 'Watching: ' + r.title;
+      document.getElementById('nowNote').textContent = note;
+      document.getElementById('nowNote').hidden = !note;
+      document.getElementById('now').hidden = !r.title;
+    }
+    showNow();
+    setInterval(() => { if (!document.hidden) showNow(); }, 4000);
+  </script>
   <div id="couchline-join" style="width:100%"></div>
   <div class="opt"><b>Have the Couchline app?</b><p>Open it, choose <b>Join a room</b> and paste this page's link.</p></div>
   <div class="opt" id="couchline-ext-hint"><b>Want to join from Chrome?</b><p>Install the Couchline extension, then reload this page.</p></div><script>if (new URLSearchParams(location.search).has('pair')) { const h = document.getElementById('couchline-ext-hint'); if (h) h.innerHTML = '<b>Watching Netflix from the Couchline app?</b><p>It plays in Chrome with the Couchline extension. <a href="https://github.com/ateebasif/couch-line/blob/main/INSTALL.md#b-just-the-chrome-extension" style="color:#c4b5fd">Install the extension</a>, then click <b>Watch in Chrome</b> in the app again.</p>'; }</script>
@@ -71,8 +86,27 @@ export function createRoomServer({ log = () => {} } = {}) {
   const pairCodes = new Map(); // code -> { memberId, expires }
   const PAIR_TTL = 10 * 60000;
   const ownerOf = (m) => (m.companionOf && members.get(m.companionOf)) || m;
-  const canControl = (m) => !settings.hostOnly || ownerOf(m).isHost || Boolean(ownerOf(m).canControl);
-  const LOCKED = 'The host has locked the controls. Ask them to give you control.';
+  // canControl: picked by the host while controls are locked. blocked: the host
+  // took control from this one person while everyone else keeps it.
+  const canControl = (m) => {
+    const o = ownerOf(m);
+    return o.isHost || o.coHost || (settings.hostOnly ? Boolean(o.canControl) : !o.blocked);
+  };
+  // Co-hosts can do what the host can in the room: lock the controls, pick who has
+  // them, remove people and let them back in. Only the host makes co-hosts, and
+  // co-hosts can't act on the host or each other.
+  const manages = (m) => { const o = ownerOf(m); return Boolean(o.isHost || o.coHost); };
+  const canManage = (me, target) => manages(me) && target !== ownerOf(me) && !target.isHost && !target.companionOf && (ownerOf(me).isHost || !target.coHost);
+  const remember = (m) => { if (m.device) permissions.set(m.device, { canControl: m.canControl, blocked: m.blocked, coHost: m.coHost }); };
+  // Every install sends a random id, so permissions survive a reconnect and
+  // someone the host removed can't come straight back with the same link.
+  const permissions = new Map(); // device -> { canControl, blocked, coHost }
+  const removed = [];            // { id, name, devices: Set, asking, declined }
+  let nextRemovedId = 1;
+  const isRemoved = (device) => Boolean(device) && removed.some((r) => r.devices.has(device));
+  const removedList = () => removed.map(({ id, name, asking }) => ({ id, name, asking: Boolean(asking) }));
+  const ASKING_TTL = 12000; // they ask every few seconds while waiting; after this they've gone
+  const LOCKED = 'The host controls playback. Ask them to give you control.';
   let bufferPause = null;   // { names, since } while the room is paused for someone buffering
   let bufferTimer = null;
   let bufferGiveUp = null;
@@ -178,7 +212,27 @@ export function createRoomServer({ log = () => {} } = {}) {
     if (api && req.method === 'GET') {
       const exists = api[1] === secret;
       res.writeHead(exists ? 200 : 404, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
-      return res.end(JSON.stringify(exists ? { exists: true, people: [...members.values()].filter((m) => !m.companionOf).length, title: media?.title || null } : { exists: false }));
+      return res.end(JSON.stringify(exists ? { exists: true, people: [...members.values()].filter((m) => !m.companionOf).length, title: media?.title || null, kind: media?.kind || null } : { exists: false }));
+    }
+    // Someone the host removed asks to come back, and keeps asking while they wait.
+    const ask = path.match(/^\/api\/room\/([\w-]+)\/rejoin$/);
+    if (ask && req.method === 'POST') {
+      const head = { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
+      if (ask[1] !== secret) { res.writeHead(404, head); return res.end('{}'); }
+      let device = '';
+      req.on('data', (d) => { device += d; if (device.length > 200) req.destroy(); });
+      return req.on('end', () => {
+        const r = removed.find((x) => x.devices.has(device));
+        if (r && !r.declined) {
+          const first = !r.asking;
+          clearTimeout(r.asking);
+          r.asking = setTimeout(() => { r.asking = null; sendRemoved(); }, ASKING_TTL);
+          r.asking.unref();
+          if (first) sendRemoved();
+        }
+        res.writeHead(200, head);
+        res.end(JSON.stringify({ answer: !r ? 'yes' : r.declined ? 'no' : 'waiting' }));
+      });
     }
     const sub = path.match(/^\/subs\/([\w-]+)\/(\d+)$/);
     if (sub && req.method === 'GET') {
@@ -233,11 +287,11 @@ export function createRoomServer({ log = () => {} } = {}) {
   const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
   const broadcast = (msg) => { for (const m of members.values()) send(m.ws, msg); };
   const memberList = () => [...members.values()].filter((m) => !m.companionOf).map((m) => {
-    const { id, name, client, isHost, voice, muted, canControl: allowed } = m;
+    const { id, name, client, isHost, coHost, voice, muted, canControl: allowed, blocked } = m;
     // If their Chrome tab is playing (Netflix), show its player status.
     const c = [...members.values()].find((x) => x.companionOf === id);
     const p = c?.watching ? c : m;
-    return { id, name, client, isHost, voice, muted, canControl: Boolean(allowed), chrome: Boolean(c),
+    return { id, name, client, isHost, coHost: Boolean(coHost), voice, muted, canControl: Boolean(allowed), blocked: Boolean(blocked), chrome: Boolean(c),
       ready: p.ready, buffering: p.buffering, watching: p.watching, net: p.net || null };
   });
   const broadcastMembers = () => broadcast({ type: 'members', members: memberList() });
@@ -247,6 +301,26 @@ export function createRoomServer({ log = () => {} } = {}) {
     chat.push(msg); if (chat.length > MAX_CHAT) chat.shift();
     broadcast(msg);
   };
+
+  // Takes someone out of the room (they left, lost the connection or were removed).
+  function drop(m, note) {
+    if (members.get(m.id) !== m) return;
+    members.delete(m.id);
+    for (const [code, p] of pairCodes) if (p.memberId === m.id) pairCodes.delete(code);
+    // Their Chrome tab stays in the room on its own.
+    for (const c of members.values()) if (c.companionOf === m.id) c.companionOf = null;
+    broadcastMembers();
+    if (note) systemMsg(note);
+    maybeAutoStart(); // the one we were waiting for may have left
+    checkBuffering();
+  }
+  const sendRemoved = () => { for (const m of members.values()) if (manages(m)) send(m.ws, { type: 'removed-list', removed: removedList() }); };
+  // Tell them why first; the close code also stops older versions from reconnecting.
+  function turnAway(ws) {
+    send(ws, { type: 'removed' });
+    ws.close(4000, 'removed');
+    setTimeout(() => ws.terminate(), 3000).unref();
+  }
 
   function onConnection(ws) {
     let me = null;
@@ -260,35 +334,32 @@ export function createRoomServer({ log = () => {} } = {}) {
       if (!me) {
         if (msg.type !== 'hello' || msg.key !== secret) return ws.close(4003, 'bad invite');
         clearTimeout(authTimer);
+        const device = typeof msg.device === 'string' && /^[\w-]{16,64}$/.test(msg.device) ? msg.device : null;
+        const isHost = msg.hostToken === hostToken;
+        if (!isHost && isRemoved(device)) return turnAway(ws);
         let name = String(msg.name || 'Guest').trim().slice(0, 24) || 'Guest';
         const client = msg.client === 'extension' ? 'extension' : 'app';
         const pair = typeof msg.pair === 'string' && pairCodes.get(msg.pair);
         const owner = pair && pair.expires > Date.now() && client === 'extension' ? members.get(pair.memberId) : null;
         if (owner) { name = owner.name; pair.expires = Infinity; } // stays valid while they're here (reconnects)
-        me = { id: String(nextId++), name, client, ws, isHost: msg.hostToken === hostToken, ready: false, buffering: false, watching: false, voice: false, muted: false,
-          companionOf: owner ? owner.id : null };
+        me = { id: String(nextId++), name, client, ws, device, isHost, ready: false, buffering: false, watching: false, voice: false, muted: false,
+          companionOf: owner ? owner.id : null, canControl: false, blocked: false, coHost: false, ...(device ? permissions.get(device) : null) };
         members.set(me.id, me);
         send(ws, { type: 'welcome', id: owner ? owner.id : me.id, companion: Boolean(owner), isHost: owner ? owner.isHost : me.isHost,
           media, playback, autoStart, subtitles, settings, members: memberList(), chat, serverTime: Date.now() });
+        if (manages(me) && removed.length) sendRemoved();
         broadcastMembers();
         if (owner) return systemMsg(`${name} opened the video in Chrome`);
         systemMsg(`${name} joined${client === 'extension' ? ' from the browser' : ''}`);
         return;
       }
-      handle(me, msg);
+      if (members.get(me.id) === me) handle(me, msg);
     });
 
     ws.on('close', () => {
       clearTimeout(authTimer);
       if (!me) return;
-      members.delete(me.id);
-      for (const [code, p] of pairCodes) if (p.memberId === me.id) pairCodes.delete(code);
-      // Their Chrome tab stays in the room on its own.
-      for (const c of members.values()) if (c.companionOf === me.id) c.companionOf = null;
-      broadcastMembers();
-      if (!me.companionOf) systemMsg(`${me.name} left`);
-      maybeAutoStart(); // the one we were waiting for may have left
-      checkBuffering();
+      drop(me, me.companionOf ? null : `${me.name} left`);
     });
   }
 
@@ -353,14 +424,62 @@ export function createRoomServer({ log = () => {} } = {}) {
         return systemMsg(`${me.name} loaded "${title}"${shared ? ' (streaming from the host)' : ''}${quality ? ` at ${QUALITIES[quality]}` : ''}`);
       }
 
-      // Host gives (or takes back) control from one person while controls are locked.
+      // Host gives one person control, or takes it away. Locked: picks who can.
+      // Unlocked: blocks (or unblocks) just this person.
       case 'grant-control': {
-        if (!ownerOf(me).isHost) return send(me.ws, { type: 'error', text: 'Only the host can give control.' });
+        if (!manages(me)) return send(me.ws, { type: 'error', text: 'Only the host can give control.' });
         const target = members.get(String(msg.id));
-        if (!target || target.isHost || target.companionOf) return;
-        target.canControl = Boolean(msg.allow);
+        if (!target || !canManage(me, target)) return;
+        const allow = Boolean(msg.allow);
+        if (settings.hostOnly) target.canControl = allow; else target.blocked = !allow;
+        remember(target);
         broadcastMembers();
-        return systemMsg(target.canControl ? `${me.name} gave ${target.name} control.` : `${me.name} took back control from ${target.name}.`);
+        return systemMsg(allow ? `${me.name} gave ${target.name} control.` : `${me.name} took back control from ${target.name}.`);
+      }
+
+      case 'co-host': {
+        if (!ownerOf(me).isHost) return send(me.ws, { type: 'error', text: 'Only the main host can choose co-hosts.' });
+        const target = members.get(String(msg.id));
+        if (!target || !canManage(me, target) || target.coHost === Boolean(msg.allow)) return;
+        target.coHost = Boolean(msg.allow);
+        if (target.coHost) target.blocked = false;
+        remember(target);
+        broadcastMembers();
+        if (target.coHost) sendRemoved(); else send(target.ws, { type: 'removed-list', removed: [] });
+        return systemMsg(target.coHost ? `${me.name} made ${target.name} a co-host.` : `${target.name} is no longer a co-host.`);
+      }
+
+      // Host removes someone, along with their Chrome tab. They can't rejoin
+      // from the same app or browser until the host lets them back in.
+      case 'remove': {
+        if (!manages(me)) return send(me.ws, { type: 'error', text: 'Only the host can remove people.' });
+        const target = members.get(String(msg.id));
+        if (!target || !canManage(me, target)) return;
+        target.coHost = false; // not one any more if they're let back in
+        remember(target);
+        const out = [...members.values()].filter((m) => m === target || m.companionOf === target.id || (target.device && m.device === target.device && !ownerOf(m).isHost));
+        removed.push({ id: nextRemovedId++, name: target.name, devices: new Set(out.map((m) => m.device).filter(Boolean)) });
+        // Their tab first, so it isn't left in the room as a person of its own.
+        for (const m of out.sort((a, b) => Boolean(b.companionOf) - Boolean(a.companionOf))) {
+          drop(m, m === target ? `${me.name} removed ${target.name} from the room.` : null);
+          turnAway(m.ws);
+        }
+        return sendRemoved();
+      }
+
+      case 'let-back': {
+        if (!manages(me)) return send(me.ws, { type: 'error', text: 'Only the host can let people back in.' });
+        const i = removed.findIndex((r) => r.id === Number(msg.id));
+        if (i < 0) return;
+        if (msg.allow === false) { // "No" to someone asking: they can't keep asking
+          clearTimeout(removed[i].asking);
+          Object.assign(removed[i], { asking: null, declined: true });
+          return sendRemoved();
+        }
+        const [r] = removed.splice(i, 1);
+        clearTimeout(r.asking);
+        sendRemoved();
+        return systemMsg(`${me.name} let ${r.name} back in.${r.asking ? '' : ' They can use the same invite link.'}`);
       }
 
       // A one-time code so this person's Chrome extension can join as them.
@@ -394,7 +513,7 @@ export function createRoomServer({ log = () => {} } = {}) {
       case 'settings': {
         if (!canControl(me)) return send(me.ws, { type: 'error', code: 'locked', text: LOCKED });
         if (typeof msg.hostOnly === 'boolean' && msg.hostOnly !== settings.hostOnly) {
-          if (!ownerOf(me).isHost) return send(me.ws, { type: 'error', text: 'Only the host can lock the controls.' });
+          if (!manages(me)) return send(me.ws, { type: 'error', text: 'Only the host can lock the controls.' });
           settings.hostOnly = msg.hostOnly;
           broadcast({ type: 'settings', settings, by: me.name });
           return systemMsg(settings.hostOnly ? `${me.name} locked the controls: only the host and people they pick can play, pause or skip.` : `${me.name} unlocked the controls: anyone can play, pause or skip.`);

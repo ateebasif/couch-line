@@ -7,7 +7,10 @@
 
   // Is this room still open?
   const secret = location.pathname.split('/').pop();
-  const status = await fetch(`/api/room/${secret}`, { cache: 'no-store' }).then((r) => r.status).catch(() => 0);
+  let kind = null; // what the room is watching: 'netflix', 'youtube'…
+  const check = () => fetch(`/api/room/${secret}`, { cache: 'no-store' })
+    .then(async (r) => { if (r.ok) kind = (await r.json()).kind || null; return r.status; }).catch(() => 0);
+  const status = await check();
   if (status === 404) {
     slot.innerHTML = '<div style="padding:14px 16px;border-radius:14px;background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.25);color:#fca5a5">This room has ended. Ask the host for a new invite link.</div>';
     return;
@@ -31,26 +34,32 @@
     <form class="cl-row" id="clForm">
       <input id="clName" maxlength="24" placeholder="Your name" autocomplete="off">
       <button id="clBtn">Join in this browser</button>
-      <div class="cl-note" id="clNote">Opens the Couchline player with chat and voice. Netflix and YouTube open in their own tabs.</div>
+      <div class="cl-note" id="clNote">Opens the Couchline player with chat and voice.</div>
     </form>`;
+  // Known before the click: Chrome only opens the side panel straight from it.
+  const note = document.getElementById('clNote');
+  const describe = () => { note.textContent = kind === 'netflix' ? 'Opens Netflix, with chat and voice beside it.' : 'Opens the Couchline player with chat and voice.'; };
+  describe();
+  let joining = false;
+  setInterval(async () => { if (joining || document.hidden) return; await check(); if (!joining) describe(); }, 4000);
   const input = document.getElementById('clName');
   input.value = name;
   if (!name) input.focus();
   document.getElementById('clForm').onsubmit = async (e) => {
     e.preventDefault();
     const btn = document.getElementById('clBtn');
+    joining = true;
     btn.disabled = true;
     btn.textContent = 'Joining…';
-    const res = await chrome.runtime.sendMessage({ type: 'join-and-open', invite: location.origin + location.pathname, name: input.value.trim() || 'Guest', pair }).catch((err) => ({ error: String(err.message || err) }));
+    const res = await chrome.runtime.sendMessage({ type: 'join-and-open', invite: location.origin + location.pathname, name: input.value.trim() || 'Guest', pair, netflix: kind === 'netflix' }).catch((err) => ({ error: String(err.message || err) }));
     if (res?.error) {
+      joining = false;
       btn.disabled = false;
       btn.textContent = 'Join in this browser';
       document.getElementById('clNote').textContent = res.error;
     } else {
       btn.textContent = 'Joined ✓';
-      document.getElementById('clNote').textContent = res?.opened === 'media'
-        ? 'The video opened in a new tab and follows your room. You can close this one.'
-        : 'The Couchline player opened in a new tab. You can close this one.';
+      document.getElementById('clNote').textContent = 'Opening…';
     }
   };
   if (pair) {

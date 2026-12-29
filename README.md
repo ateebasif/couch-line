@@ -38,9 +38,11 @@ One person hosts a room and sends an invite link. Everyone who opens it watches 
 - **One window.** The video plays inside the app. Chat, people and voice sit in a side panel you can hide (`C`) or drag to resize.
 - **Host a room.** Your app runs the room and gives you an invite link (free Cloudflare tunnel, no account or router setup).
 - **Stremio.** Paste a stream link. With **Stream from my computer** on, friends watch from your Stremio through the room, so they don't need Stremio, add-ons or a debrid account. Stremio's own server converts formats the built-in player can't handle (MKV, AC3/DTS audio).
-- **YouTube** up to 1080p. Each person's app fetches it with yt-dlp.
-- **Netflix** plays in Chrome with the Couchline extension (Netflix only plays in a real browser). In the app, click **Watch in Chrome**: the extension opens the title and keeps it in sync, and you still show up as one person. Everyone needs their own Netflix account. Chat and voice stay in the app.
-- **Who controls playback.** By default anyone can play, pause or skip. The host can turn on **Only host controls playback** (⟳ menu) and then **Give control** to specific people in the People list.
+- **YouTube** up to 1080p. Each person's app fetches it with yt-dlp. In the Chrome extension it plays in YouTube's own embedded player.
+- **Netflix** plays in Chrome with the Couchline extension (Netflix only plays on its own site and doesn't allow being shown inside other apps or pages). Joined from Chrome: **Join in this browser** goes straight to Netflix if that's what the room is watching (otherwise click **Watch on Netflix** when it comes up); that tab turns into Netflix, with chat, people and voice beside it; when the room moves on to something else, it turns back into the player. Using the app: click **Watch in Chrome**; chat and voice stay in the app and you still show up as one person. Everyone needs their own Netflix account.
+- **Who controls playback.** By default anyone can play, pause, skip or change the video. In the **People** tab the host can switch to **Only people I pick**, or block just one person. Volume, mute and subtitles always stay personal.
+- **Remove people.** The host can remove someone from the **People** tab. They can't rejoin from the same app or browser until the host clicks **Let back in**. They can click **Ask to rejoin**, and the host answers **Let in** or **No** (after a No they can't ask again). (There are no accounts, so a different browser or a reinstall gets around it.)
+- **Co-hosts.** The host can make anyone a co-host, in the app or in Chrome. Co-hosts can lock the controls, pick who has them, remove people and let them back in, but not touch the host or other co-hosts. The room still runs on the host's computer, so it ends when the host's app closes.
 - **Sync.** Anyone can play, pause or seek, and everyone follows. A new video **starts automatically once everyone has loaded it**. Small drift is fixed by speeding up or slowing down slightly; big jumps are fixed by seeking.
 - **Voice** for up to about 6 people, connected directly peer to peer.
 - **Subtitles** (CC button or `S`): find them online (OpenSubtitles, same as Stremio), load an .srt/.vtt file, or paste a link. They're shared with the room, but each person picks their own track, delay and size.
@@ -96,8 +98,8 @@ Friends can join with **just Chrome**. Hosting a room still needs the app.
 | With only the extension you can… | How |
 |---|---|
 | Watch the host's shared streams (Stremio with "Stream from my computer", video links) | **Open Couchline player**: the same player, chat, people, subtitles and voice as the app |
-| Watch Netflix in sync | Netflix tab + the floating Couchline panel (each person needs their own Netflix) |
-| Watch YouTube in sync | YouTube tab + the floating panel (ads pause syncing until they end) |
+| Watch Netflix in sync | **Watch on Netflix** in the player: Netflix opens in the same tab, with the room in Chrome's side panel (each person needs their own Netflix) |
+| Watch YouTube in sync | Inside the Couchline player (the room waits while YouTube shows an ad). Videos that don't allow embedding play in a YouTube tab + the floating panel |
 | Chat, see who's ready, voice call | In the player tab (and chat in the floating panel) |
 | Load a YouTube or Netflix link for everyone | **New video** in the player tab, or **Watch this together** on the site |
 
@@ -106,7 +108,7 @@ Not possible from the extension: hosting a room, or playing Stremio links the ho
 Install:
 1. Open `chrome://extensions` and turn on **Developer mode** (top right).
 2. Click **Load unpacked** and choose the `extension` folder.
-3. Open the room's **invite link** in Chrome and click **Join in this browser**. The Couchline player opens; Netflix and YouTube titles open in their own tabs and follow the room automatically. (Or: click the Couchline toolbar button and paste the invite link.)
+3. Open the room's **invite link** in Chrome and click **Join in this browser**. The Couchline player opens and plays shared streams and YouTube; for Netflix, click **Watch on Netflix** and the tab turns into Netflix with the room beside it. (Or: click the Couchline toolbar button and paste the invite link.)
 
 The extension shares one connection to the room between the popup, the player tab and Netflix/YouTube tabs, so you appear in the room once. After changing `src/renderer/*`, run `npm run build:ext` (`npm test` does it too): the player tab is built from the app's own page and code.
 
@@ -123,6 +125,8 @@ npm run dist:ext                        # dist.noindex/Couchline-Extension.zip
 `npm run screenshots` (Mac, needs ffmpeg) retakes the images in `docs/screenshots/` from the real app, with pretend friends and a generated clip.
 
 ### Publishing a release
+
+The app looks at the newest GitHub Release when it opens and shows a **Download** button on the home screen if that version is higher than its own (also **Couchline → Check for Updates…**). So the `version` in `package.json` has to go up with every release. The extension isn't covered: people installing the zip have to download the new one themselves.
 
 Push a version tag and GitHub Actions ([release.yml](.github/workflows/release.yml)) builds all three on Windows, Mac and Linux runners, runs the tests, and publishes a GitHub Release. The links in [INSTALL.md](INSTALL.md) always point to the latest release.
 
@@ -143,6 +147,12 @@ node test/e2e-app.mjs <out-dir> <url> [shared]            # two app windows play
 node test/e2e-mpv.mjs some-video.mp4                      # two mpv players in sync (backup player)
 node test/tunnel-check.mjs some-video.mp4                 # join and stream over a real Cloudflare tunnel
 node test/e2e-extension.mjs some-video.mp4 <out-dir>      # extension against a fake Netflix (needs a Chrome that allows unpacked extensions)
+node test/e2e-netflix.mjs some-video.mp4 <out-dir>        # Watch on Netflix, with the room beside it (fake Netflix, real Chrome)
+node test/e2e-netflix.mjs some-video.mp4 <out-dir> tabs   # closing your last room tab leaves the room
+node test/e2e-host-controls.mjs some-video.mp4 <out-dir>  # who controls playback, removing people (two app windows + Chrome)
+node test/e2e-youtube.mjs <out-dir>                       # YouTube inside the extension's player tab (real Chrome and YouTube)
+node test/e2e-stremio.mjs some-video.mp4                  # a shared Stremio stream inside the extension (real Chrome and Stremio server)
+node test/e2e-menu.mjs <out-dir>                          # menu bar, settings and update check in the real app
 python3 test/e2e/full.py <dir-with-test.mp4>              # full end-to-end over the internet: installed app hosts, a 2nd app + the extension join via the public link (23 checks)
 ```
 
@@ -178,6 +188,7 @@ Host app ── room server (WebSocket: state, chat, voice signalling) ── Cl
 | `src/renderer/subs.js` | Subtitle parsing, drawing, CC menu, search window |
 | `src/main/tunnel.js` | Cloudflare quick tunnel |
 | `src/renderer/player.js` | Built-in player (video element + hls.js) |
+| `src/renderer/ytembed.js` | YouTube's embedded player in the extension's player tab (`extension/yt-embed.js` runs inside its frame) |
 | `src/renderer/sync.js` | Clock sync and drift correction (shared with the extension) |
 | `src/renderer/voice.js` | WebRTC voice between everyone |
 | `src/renderer/app.js` | UI: player controls, side panel, chat, people |

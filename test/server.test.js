@@ -297,6 +297,83 @@ test('host-only controls: lock, give control, take back', async (t) => {
   host.ws.close(); ana.ws.close();
 });
 
+test('host blocks one person, and it survives a reconnect', async (t) => {
+  const room = createRoomServer();
+  const port = await room.listen();
+  t.after(() => room.close());
+  const host = client(port, { key: room.secret, name: 'Host', hostToken: room.hostToken });
+  const device = 'ana-device-0123456789';
+  const ana = client(port, { key: room.secret, name: 'Ana', device });
+  const ben = client(port, { key: room.secret, name: 'Ben' });
+  await host.next('welcome'); const { id } = await ana.next('welcome'); await ben.next('welcome');
+  host.send({ type: 'load', url: 'https://example.com/v.mp4', title: 'V' });
+  await ana.next('media'); await ben.next('media');
+
+  ben.send({ type: 'grant-control', id, allow: false });
+  assert.match((await ben.next('error')).text, /Only the host/);
+  host.send({ type: 'grant-control', id, allow: false });
+  const m = (await host.next('members', (x) => x.members.find((p) => p.id === id)?.blocked)).members;
+  assert.equal(JSON.stringify(m).includes(device), false, "nobody is told other people's device ids");
+  ana.send({ type: 'control', action: 'play', position: 1 });
+  assert.equal((await ana.next('error')).code, 'locked');
+  ben.send({ type: 'control', action: 'play', position: 1 });
+  assert.equal((await host.next('playback', (x) => x.by === 'Ben')).action, 'play', 'everyone else still can');
+
+  ana.ws.close();
+  const again = client(port, { key: room.secret, name: 'Ana', device });
+  const w = await again.next('welcome');
+  assert.equal(w.members.find((p) => p.id === w.id).blocked, true);
+  again.send({ type: 'control', action: 'pause', position: 1 });
+  assert.equal((await again.next('error')).code, 'locked');
+  host.send({ type: 'grant-control', id: w.id, allow: true });
+  await again.next('members', (x) => x.members.find((p) => p.id === w.id)?.blocked === false);
+  again.send({ type: 'control', action: 'pause', position: 1 });
+  await host.next('playback', (x) => x.by === 'Ana');
+});
+
+test('host removes someone, who stays out until let back in', async (t) => {
+  const room = createRoomServer();
+  const port = await room.listen();
+  t.after(() => room.close());
+  const host = client(port, { key: room.secret, name: 'Host', hostToken: room.hostToken, device: 'host-device-0123456789' });
+  const hello = { key: room.secret, name: 'Ana', device: 'ana-device-0123456789' };
+  const ana = client(port, hello);
+  const ben = client(port, { key: room.secret, name: 'Ben' });
+  const hostId = (await host.next('welcome')).id; const { id } = await ana.next('welcome'); await ben.next('welcome');
+  ana.send({ type: 'pair-code' });
+  const { code } = await ana.next('pair-code');
+  const tab = client(port, { key: room.secret, client: 'extension', pair: code, device: 'ana-chrome-0123456789' });
+  await tab.next('welcome');
+
+  ben.send({ type: 'remove', id });
+  assert.match((await ben.next('error')).text, /Only the host/);
+  host.send({ type: 'remove', id: hostId }); // not possible
+  host.send({ type: 'remove', id });
+  await ana.next('removed'); await tab.next('removed');
+  assert.equal(await ana.closed, 4000);
+  assert.equal(await tab.closed, 4000, 'their Chrome tab goes too');
+  assert.ok(await ben.next('chat', (m) => m.text === 'Host removed Ana from the room.'));
+  const left = (await ben.next('members', (m) => m.members.length === 2)).members.map((m) => m.name).sort();
+  assert.deepEqual(left, ['Ben', 'Host']);
+  const list = (await host.next('removed-list')).removed;
+  assert.deepEqual(list.map((r) => r.name), ['Ana']);
+
+  // Same app or same browser, even under another name: turned away.
+  for (const h of [{ ...hello, name: 'Not Ana' }, { key: room.secret, client: 'extension', device: 'ana-chrome-0123456789' }]) {
+    const c = client(port, h);
+    await c.next('removed');
+    assert.equal(await c.closed, 4000);
+    assert.equal(c.inboxHas('welcome'), false);
+  }
+
+  ben.send({ type: 'let-back', id: list[0].id });
+  assert.match((await ben.next('error')).text, /Only the host/);
+  host.send({ type: 'let-back', id: list[0].id });
+  assert.deepEqual((await host.next('removed-list')).removed, []);
+  const back = client(port, hello);
+  await back.next('welcome');
+});
+
 test('Watch in Chrome: the extension joins as the same person', async (t) => {
   const room = createRoomServer();
   const port = await room.listen();
@@ -346,4 +423,75 @@ test('Watch in Chrome: the extension joins as the same person', async (t) => {
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(host.inboxHas('chat', (m) => m.system && /^Ana left/.test(m.text)), false);
   host.ws.close(); ana.ws.close();
+});
+
+test('co-hosts manage the room, but not the host or each other', async (t) => {
+  const room = createRoomServer();
+  const port = await room.listen();
+  t.after(() => room.close());
+  const host = client(port, { key: room.secret, name: 'Host', hostToken: room.hostToken });
+  const { id: hostId } = await host.next('welcome');
+  const join = async (name, extra = {}) => { const c = client(port, { key: room.secret, name, device: `${name}-device-0123456789`, ...extra }); c.id = (await c.next('welcome')).id; return c; };
+  const ana = await join('Ana', { client: 'extension' }); const cat = await join('Cat'); const ben = await join('Ben');
+  const isCo = (id, v) => (x) => x.members.find((p) => p.id === id)?.coHost === v;
+
+  ana.send({ type: 'co-host', id: ana.id, allow: true });
+  assert.match((await ana.next('error')).text, /Only the main host/);
+  host.send({ type: 'co-host', id: ana.id, allow: true });
+  host.send({ type: 'co-host', id: cat.id, allow: true });
+  await host.next('members', isCo(cat.id, true));
+  ana.send({ type: 'co-host', id: ben.id, allow: true });
+  assert.match((await ana.next('error')).text, /Only the main host/);
+
+  ana.send({ type: 'settings', hostOnly: true });
+  await ben.next('settings', (x) => x.settings.hostOnly);
+  ana.send({ type: 'load', url: 'https://www.netflix.com/watch/80000001', title: 'N' });
+  assert.equal((await ben.next('media')).by, 'Ana', 'still in control while locked');
+  ana.send({ type: 'remove', id: hostId });
+  ana.send({ type: 'remove', id: cat.id });
+  ana.send({ type: 'remove', id: ben.id });
+  await ben.next('removed');
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/room/${room.secret}`)).json()).people, 3, 'the host and the other co-host stayed');
+  assert.equal((await ana.next('removed-list', (x) => x.removed.length === 1)).removed[0].name, 'Ben');
+
+  ana.ws.close();
+  const again = await join('Ana', { client: 'extension' });
+  await host.next('members', isCo(again.id, true)); // survives a reconnect
+  host.send({ type: 'co-host', id: again.id, allow: false });
+  assert.equal((await again.next('removed-list', (x) => x.removed.length === 0)).removed.length, 0);
+  again.send({ type: 'remove', id: cat.id });
+  assert.match((await again.next('error')).text, /Only the host/);
+});
+
+test('someone removed can ask to rejoin; the host says yes or no', async (t) => {
+  const room = createRoomServer();
+  const port = await room.listen();
+  t.after(() => room.close());
+  const host = client(port, { key: room.secret, name: 'Host', hostToken: room.hostToken });
+  await host.next('welcome');
+  const ask = (device, key = room.secret) => fetch(`http://127.0.0.1:${port}/api/room/${key}/rejoin`, { method: 'POST', body: device });
+  const answer = async (device) => (await (await ask(device)).json()).answer;
+  const kick = async (name, device) => {
+    const c = client(port, { key: room.secret, name, device });
+    const { id } = await c.next('welcome');
+    host.send({ type: 'remove', id });
+    await c.next('removed');
+    return (await host.next('removed-list', (x) => x.removed.some((r) => r.name === name))).removed.find((r) => r.name === name);
+  };
+  const ana = 'ana-device-0123456789'; const ben = 'ben-device-0123456789';
+  const a = await kick('Ana', ana);
+  assert.equal(a.asking, false);
+  assert.equal(await answer(ana), 'waiting');
+  const list = await host.next('removed-list', (x) => x.removed.some((r) => r.asking));
+  assert.equal(JSON.stringify(list).includes(ana), false);
+  host.send({ type: 'let-back', id: a.id });
+  await host.next('removed-list', (x) => x.removed.length === 0);
+  assert.equal(await answer(ana), 'yes');
+
+  const b = await kick('Ben', ben);
+  assert.equal(await answer(ben), 'waiting');
+  host.send({ type: 'let-back', id: b.id, allow: false });
+  await host.next('removed-list', (x) => x.removed.length === 1 && !x.removed[0].asking);
+  assert.equal(await answer(ben), 'no');
+  assert.equal((await ask(ben, 'not-this-room')).status, 404);
 });

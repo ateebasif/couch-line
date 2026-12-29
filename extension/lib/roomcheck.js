@@ -24,4 +24,21 @@ export async function checkRoom(base, secret, fetchFn = fetch, { gap = NO_TUNNEL
   return 'ended';
 }
 
+export const REMOVED_MESSAGE = 'The host removed you from this room.';
 export const ENDED_MESSAGE = 'This room has ended. The host closed it or their Couchline app is no longer running. Ask them for a new invite link.';
+
+// Asks the host to let this device back in, until they answer.
+//   'yes' · 'no' · 'ended' (the room is gone) · null (stopped)
+export async function askToRejoin(base, secret, device, stopped = () => false, { gap = 3000, fetchFn = fetch } = {}) {
+  while (!stopped()) {
+    try {
+      const r = await fetchFn(`${base}/api/room/${secret}/rejoin`, { method: 'POST', body: device, signal: AbortSignal.timeout(8000) });
+      if (r.status === 404) return 'ended';
+      const { answer } = await r.json();
+      if (stopped()) return null;
+      if (answer === 'yes' || answer === 'no') return answer;
+    } catch { /* a hiccup: ask again */ }
+    await new Promise((done) => setTimeout(done, gap));
+  }
+  return null;
+}

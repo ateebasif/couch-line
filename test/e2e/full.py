@@ -69,8 +69,14 @@ def stremio(tag): return (f'load http://127.0.0.1:11470/hlsv2/wp-{tag}-{int(time
                           '&videoCodecs=h264&audioCodecs=aac&audioCodecs=mp3&maxAudioChannels=2 shared Stremio movie night')
 
 def cleanup():
-    for pat in ['Couchline.app/Contents/MacOS/Couchline --enable-logging', 'test/e2e/ext-friend.mjs', 'cloudflared tunnel']:
-        subprocess.run(['pkill', '-f', pat])
+    # Only what start.sh started: a Couchline room you have open keeps running.
+    for name in ('host', 'ana', 'ben'):
+        f = os.path.join(S, name + '.pid')
+        if not os.path.exists(f): continue
+        pid = open(f).read().strip()
+        cmdline = subprocess.run(['ps', '-o', 'command=', '-p', pid], capture_output=True, text=True).stdout if pid else ''
+        if '--enable-logging' in cmdline or 'ext-friend.mjs' in cmdline: subprocess.run(['kill', '-TERM', pid])
+        os.remove(f)
 
 # ---------------------------------------------------------------- start
 cleanup(); time.sleep(2)
@@ -88,8 +94,8 @@ t0 = now_ms()
 cmd('Host', 'load https://www.youtube.com/watch?v=eL1FlU0jxXA')
 ok = wait(lambda: all(not last(n).get('paused', True) and last(n).get('w', 0) > 0 for n in ('Host', 'Ana')), 60)
 check('YouTube: auto-started for the host and Ana', ok, f"video {last('Ana').get('w')}px")
-ben_people = last('Host').get('people', [])
-check('YouTube: Ben (extension) is not waited for (plays in a YouTube tab)', any(p.startswith('Ben:-') for p in ben_people), str(ben_people))
+ben_ready = lambda: any(p.startswith('Ben:') and not p.startswith('Ben:-') for p in last('Host').get('people', []))
+check('YouTube: Ben (extension) plays it inside Couchline', wait(ben_ready, 30), str(last('Host').get('people')))
 time.sleep(15)
 avg, worst, n = sync('Host', 'Ana', t0)
 check('YouTube: Ana in sync with the host', bool(n) and avg < 0.3 and worst < 0.6, f'avg {avg:.3f}s, worst {worst:.3f}s over {n} samples' if n else 'no samples')

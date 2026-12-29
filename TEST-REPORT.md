@@ -1,3 +1,25 @@
+# Couchline test report: 0.4.0, 29 Dec 2026
+
+Mac (Apple Silicon), app and extension 0.4.0. The report for 0.1.0 follows below.
+
+| Suite | Result |
+|---|---|
+| `npm test` | 26/26 |
+| `e2e-youtube.mjs` (real Chrome, real YouTube) | sync 12, controls 17, autoplay 8, tabs 9: all pass |
+| `e2e-netflix.mjs` (real Chrome, **fake** Netflix page) | 50/50, tabs 8/8 |
+| `e2e-extension.mjs` (fake Netflix page) | all pass |
+| `e2e-host-controls.mjs` | app 31/31, netflix 6/6 |
+| `e2e-stremio.mjs` (real Stremio server) | 8/8 locally, 8/8 over a public link |
+| `e2e-app.mjs` with a shared Stremio stream | pass, worst 0.006s apart |
+| `e2e-menu.mjs` | 15/15 |
+| Three public rooms of four people at once (joining and chat) | all joined, 40/40 messages each, about 0.2s |
+
+**Not passed yet:** `test/e2e/full.py`. YouTube and chat passed over the public link, but both guests timed out loading the Stremio stream, most likely because of upload speed. The run was cut short after that, so it needs a full rerun.
+
+**Not tested:** the Windows build on a real Windows PC, friends on another network, YouTube ads, and videos whose owner blocks embedding.
+
+---
+
 # Couchline test report — 1 Dec 2026
 
 Mac (M3 Pro). Couchline app 0.1.0 (installed build) + Couchline extension 0.2.0.
