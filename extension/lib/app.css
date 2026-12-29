@@ -507,3 +507,4 @@ html.leaving #nfTitle::after { content: " is opening on Netflix…"; }
 .person.removed.asking { opacity: 1; border-color: var(--accent); }
 #peopleCount.asking { background: #ec4899; color: #fff; }
 #rejoinBtn { width: 100%; }
+.warn-text { color: var(--warn); }

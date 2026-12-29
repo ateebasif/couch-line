@@ -38,7 +38,7 @@ One person hosts a room and sends an invite link. Everyone who opens it watches 
 - **One window.** The video plays inside the app. Chat, people and voice sit in a side panel you can hide (`C`) or drag to resize.
 - **Host a room.** Your app runs the room and gives you an invite link (free Cloudflare tunnel, no account or router setup).
 - **Stremio.** Paste a stream link. With **Stream from my computer** on, friends watch from your Stremio through the room, so they don't need Stremio, add-ons or a debrid account. Stremio's own server converts formats the built-in player can't handle (MKV, AC3/DTS audio).
-- **YouTube** up to 1080p. Each person's app fetches it with yt-dlp. In the Chrome extension it plays in YouTube's own embedded player.
+- **YouTube** in YouTube's own embedded player, in the app and in the Chrome extension. If a video can't be embedded, the app tries yt-dlp and the extension offers a YouTube tab.
 - **Netflix** plays in Chrome with the Couchline extension (Netflix only plays on its own site and doesn't allow being shown inside other apps or pages). Joined from Chrome: **Join in this browser** goes straight to Netflix if that's what the room is watching (otherwise click **Watch on Netflix** when it comes up); that tab turns into Netflix, with chat, people and voice beside it; when the room moves on to something else, it turns back into the player. Using the app: click **Watch in Chrome**; chat and voice stay in the app and you still show up as one person. Everyone needs their own Netflix account.
 - **Who controls playback.** By default anyone can play, pause, skip or change the video. In the **People** tab the host can switch to **Only people I pick**, or block just one person. Volume, mute and subtitles always stay personal.
 - **Remove people.** The host can remove someone from the **People** tab. They can't rejoin from the same app or browser until the host clicks **Let back in**. They can click **Ask to rejoin**, and the host answers **Let in** or **No** (after a No they can't ask again). (There are no accounts, so a different browser or a reinstall gets around it.)
@@ -182,13 +182,13 @@ Host app ── room server (WebSocket: state, chat, voice signalling) ── Cl
 | File | What it does |
 |---|---|
 | `src/main/roomServer.js` | Rooms, playback state, auto-start, chat, voice signalling, stream proxy |
-| `src/main/youtube.js` | yt-dlp → YouTube HLS playlist |
+| `src/main/youtube.js` | Video titles, and the yt-dlp backup for videos that can't be embedded |
 | `src/main/stremio.js` | Starts Stremio's streaming server if Stremio isn't open |
 | `src/main/subtitles.js` | Subtitle search (Cinemeta + OpenSubtitles) and download |
 | `src/renderer/subs.js` | Subtitle parsing, drawing, CC menu, search window |
 | `src/main/tunnel.js` | Cloudflare quick tunnel |
 | `src/renderer/player.js` | Built-in player (video element + hls.js) |
-| `src/renderer/ytembed.js` | YouTube's embedded player in the extension's player tab (`extension/yt-embed.js` runs inside its frame) |
+| `src/renderer/ytembed.js` | YouTube's embedded player in the app and the extension (`src/renderer/yt-embed.js` runs inside its frame) |
 | `src/renderer/sync.js` | Clock sync and drift correction (shared with the extension) |
 | `src/renderer/voice.js` | WebRTC voice between everyone |
 | `src/renderer/app.js` | UI: player controls, side panel, chat, people |

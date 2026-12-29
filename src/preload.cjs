@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('wp', {
   openInChrome: (url) => ipcRenderer.invoke('app:openInChrome', url),
   paste: () => ipcRenderer.invoke('app:paste'),
   resolveYouTube: (url) => ipcRenderer.invoke('yt:resolve', url),
+  youTubeTitle: (url) => ipcRenderer.invoke('yt:title', url),
   ensureStremio: () => ipcRenderer.invoke('stremio:ensure'),
   subs: {
     search: (q) => ipcRenderer.invoke('subs:search', q),
@@ -23,6 +24,7 @@ contextBridge.exposeInMainWorld('wp', {
   host: {
     start: () => ipcRenderer.invoke('host:start'),
     stop: () => ipcRenderer.invoke('host:stop'),
+    onLinkLive: (cb) => ipcRenderer.on('host:link-live', () => cb()),
     onProgress: (cb) => ipcRenderer.on('host:progress', (_e, stage) => cb(stage)),
   },
   mpv: {

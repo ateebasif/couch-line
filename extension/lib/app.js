@@ -26,6 +26,8 @@ const state = {
   playerMode: 'none', // 'html' (built-in) | 'youtube' (YouTube's embedded player) | 'mpv' (external window) | 'none'
   ytTab: null,        // media version that has to play in a YouTube tab (can't be embedded)
   ytTabReason: '',
+  ytDirect: null,     // media version the app fetches with yt-dlp (can't be embedded)
+  linkPending: false, // Cloudflare hasn't switched the invite link on yet (host only)
   ad: false,          // YouTube is showing an ad
   ytOverlay: false,   // YouTube's own title and links are showing
   blocked: false,     // Chrome wants a click before it plays sound
@@ -89,9 +91,9 @@ function el(tag, cls, text) {
   return e;
 }
 
-// Netflix always plays in a browser tab (extension). Inside the extension,
-// YouTube plays in YouTube's embedded player; videos whose owner doesn't allow
-// that play in a YouTube tab instead.
+// Netflix always plays in a browser tab (extension). YouTube plays in YouTube's
+// embedded player. Videos whose owner doesn't allow that play in a YouTube tab
+// (extension), or get fetched with yt-dlp for the built-in player (app).
 const inExtension = wp.platform === 'extension';
 const sidePanel = Boolean(wp.sidePanel); // the room without a video, beside Netflix
 const isExternal = (m) => Boolean(m) && (sidePanel || m.kind === 'netflix' || (inExtension && m.kind === 'youtube' && state.ytTab === m.version));
@@ -101,7 +103,7 @@ const playsInPage = () => state.playerMode === 'html' || state.playerMode === 'y
 const clock = new Clock();
 const video = $('video');
 const htmlPlayer = new HtmlPlayer(video, (ev) => onPlayerEvent('html', ev));
-const ytPlayer = inExtension ? new YouTubeEmbedPlayer(video, (ev) => onPlayerEvent('youtube', ev)) : null;
+const ytPlayer = new YouTubeEmbedPlayer(video, (ev) => onPlayerEvent('youtube', ev));
 const mpvPlayer = {
   getState: () => wp.mpv.getState(),
   setPause: (p) => wp.mpv.setPause(p),
@@ -186,7 +188,7 @@ function onPlayerEvent(mode, ev) {
       break;
     case 'blocked': if (!state.blocked) { state.blocked = true; renderStage(); } break;
     case 'playing': if (state.blocked) { state.blocked = false; renderStage(); } break;
-    case 'unavailable': playInYouTubeTab(ev.text); break;
+    case 'unavailable': playWithoutEmbed(ev.text); break;
     case 'overlay': state.ytOverlay = ev.value; renderStage(); break;
     case 'activity': wake(); break;
     case 'dblclick': toggleFullscreen(); break;
@@ -333,8 +335,8 @@ function onMessage(msg) {
     case 'error': toast(msg.text); break;
     case 'pair-code': {
       // Open this room in Chrome; the extension joins as us (see roomServer pairing).
-      const base = state.isHost ? state.inviteLink.split('/join/')[0] : state.base;
-      const url = `${base}/join/${state.secret}?pair=${encodeURIComponent(msg.code)}&name=${encodeURIComponent(myName())}`;
+      // For the host that's this computer's own address, so it doesn't need the invite link to work.
+      const url = `${state.base}/join/${state.secret}?pair=${encodeURIComponent(msg.code)}&name=${encodeURIComponent(myName())}`;
       Promise.resolve(wp.openInChrome ? wp.openInChrome(url) : window.open(url)).catch(() => window.open(url));
       flash('Opening Chrome…');
       break;
@@ -390,9 +392,9 @@ function mpvUrl(media) {
 }
 
 // This video can't play in the page (its owner doesn't allow it, or YouTube
-// didn't load): offer a YouTube tab, kept in sync by the extension.
-function playInYouTubeTab(reason) {
-  state.ytTab = state.media?.version ?? null;
+// didn't load). Extension: offer a YouTube tab, kept in sync. App: fetch it.
+function playWithoutEmbed(reason) {
+  state[inExtension ? 'ytTab' : 'ytDirect'] = state.media?.version ?? null;
   state.ytTabReason = reason || '';
   loadIntoPlayer();
 }
@@ -415,7 +417,7 @@ async function loadIntoPlayer() {
     sendStatus(); renderStage();
     return;
   }
-  const ytId = inExtension && !sidePanel && media.kind === 'youtube' ? youTubeId(media.url) : null;
+  const ytId = !sidePanel && media.kind === 'youtube' && state.ytDirect !== version && state.forceMpv !== version ? youTubeId(media.url) : null;
   if (inExtension && !sidePanel && media.kind === 'youtube' && !ytId) { state.ytTab = version; state.ytTabReason = ''; }
   if (inExtension) wp.setYouTubeTab(state.ytTab === version ? version : null);
   if (isExternal(media)) {
@@ -465,7 +467,7 @@ async function loadIntoPlayer() {
     await htmlPlayer.load(src);
   } catch (e) {
     if (state.media?.version !== version) return;
-    state.error = cleanErr(e);
+    state.error = (state.ytDirect === version && state.ytTabReason ? `YouTube says: "${state.ytTabReason}". ` : '') + cleanErr(e);
     renderStage();
   }
 }
@@ -1068,7 +1070,7 @@ if ('mediaSession' in navigator) {
 }
 
 $('openTabBtn').onclick = () => wp.openMediaTab?.(state.media);
-$('retryBtn').onclick = () => { state.loadedVersion = null; loadIntoPlayer(); };
+$('retryBtn').onclick = () => { state.loadedVersion = null; state.ytDirect = null; loadIntoPlayer(); };
 $('mpvBtn').onclick = () => { state.forceMpv = state.media?.version; loadIntoPlayer(); };
 
 // ---------- room lifecycle ----------
@@ -1110,6 +1112,17 @@ async function leaveRoom({ keepOpen = false } = {}) {
 }
 
 wp.host.onProgress((stage) => boot.step(stage));
+function renderLinkNote(problem = '') {
+  $('tunnelNote').textContent = problem || (state.linkPending
+    ? 'Not working yet: Cloudflare is slow to switch it on, usually a few minutes. Keep the room open and we\'ll tell you when it\'s ready.'
+    : 'Works while your app stays open.');
+  $('tunnelNote').classList.toggle('warn-text', state.linkPending);
+}
+wp.host.onLinkLive?.(() => {
+  state.linkPending = false;
+  renderLinkNote();
+  toast('Your invite link works now. Friends can join.', 6000);
+});
 
 $('hostBtn').onclick = async () => {
   stopAsking();
@@ -1139,9 +1152,8 @@ $('hostBtn').onclick = async () => {
     state.hostToken = info.hostToken;
     state.inviteLink = `${info.publicBase || info.localBase}/join/${info.secret}`;
     $('inviteLink').textContent = state.inviteLink;
-    $('tunnelNote').textContent = info.publicBase
-      ? 'Works while your app stays open.'
-      : `Only works on this computer. ${info.tunnelError || ''}`;
+    state.linkPending = Boolean(info.linkPending);
+    renderLinkNote(info.publicBase ? '' : `Only works on this computer. ${info.tunnelError || ''}`);
     $('inviteCard').classList.remove('hidden');
     $('copyInvite').classList.remove('hidden');
     enterRoom();
@@ -1179,7 +1191,7 @@ $('leaveBtn').onclick = async () => {
     : { title: 'Leave the room?', text: 'You can rejoin any time with the same invite link.', yes: 'Leave' });
   if (ok) leaveRoom();
 };
-const copyInvite = async () => { await wp.copy(state.inviteLink); toast('Invite link copied. Send it to your friends!'); };
+const copyInvite = async () => { await wp.copy(state.inviteLink); toast(state.linkPending ? 'Copied, but it doesn\'t work yet. We\'ll tell you when friends can use it.' : 'Invite link copied. Send it to your friends!'); };
 $('copyInvite').onclick = copyInvite;
 $('copyInvite2').onclick = copyInvite;
 
@@ -1207,9 +1219,9 @@ $('loadForm').onsubmit = async (e) => {
   let title = $('titleInput').value.trim();
   const btn = $('loadBtn');
   if (kind === 'youtube' && !title) {
-    // Look up the real title so everyone sees it (also warms the cache).
+    // Look up the real title so everyone sees it.
     btn.disabled = true; btn.textContent = 'Getting video info…';
-    title = (await wp.resolveYouTube(url).catch(() => null))?.title || '';
+    title = wp.youTubeTitle ? await wp.youTubeTitle(url) : (await wp.resolveYouTube(url).catch(() => null))?.title || '';
     btn.disabled = false; btn.textContent = 'Watch together';
   }
   const shared = state.isHost && (kind === 'local' || kind === 'web') && $('shareChk').checked;

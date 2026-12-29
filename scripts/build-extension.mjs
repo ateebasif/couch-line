@@ -16,6 +16,8 @@ fs.mkdirSync(lib, { recursive: true });
 for (const f of ['sync.js', 'voice.js', 'subs.js', 'ui.js', 'app.js', 'roomcheck.js', 'ytembed.js']) {
   fs.copyFileSync(src(`renderer/${f}`), path.join(lib, f));
 }
+// Runs inside YouTube's frame, so it's a content script of its own.
+fs.copyFileSync(src('renderer/yt-embed.js'), path.join(root, 'extension', 'yt-embed.js'));
 // player.js imports hls.js from node_modules; point it at the copy in lib/.
 fs.writeFileSync(path.join(lib, 'player.js'),
   fs.readFileSync(src('renderer/player.js'), 'utf8').replace('../../node_modules/hls.js/dist/hls.mjs', './hls.mjs'));
