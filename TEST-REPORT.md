@@ -1,3 +1,17 @@
+# Couchline test report: 0.4.1, 29 Dec 2026
+
+The app now plays YouTube in YouTube's own player (yt-dlp was refused with "confirm you're not a bot"), and says so when Cloudflare is slow to switch a new invite link on.
+
+| Suite | Result |
+|---|---|
+| `npm test` | 26/26 |
+| `e2e-app-youtube.mjs` (two app windows and a Chrome friend, real YouTube) | 12/12, worst 0.11s apart |
+| `e2e-youtube.mjs` | sync 12, controls 17, autoplay 8, tabs 9: all pass |
+| `e2e-netflix.mjs` (fake Netflix page) | 50/50 |
+| `e2e-host-controls.mjs` app, `e2e-stremio.mjs`, `e2e-menu.mjs` | 31/31, 8/8, 15/15 |
+
+---
+
 # Couchline test report: 0.4.0, 29 Dec 2026
 
 Mac (Apple Silicon), app and extension 0.4.0. The report for 0.1.0 follows below.
