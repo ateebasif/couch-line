@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld('wp', {
     list: (type, id) => ipcRenderer.invoke('subs:list', type, id),
     fetch: (url) => ipcRenderer.invoke('subs:fetch', url),
   },
+  onMenu: (cb) => ipcRenderer.on('menu', (_e, id) => cb(id)),
+  updates: {
+    check: () => ipcRenderer.invoke('updates:check'),
+    download: () => ipcRenderer.invoke('updates:download'),
+  },
   setRoomState: (s) => ipcRenderer.invoke('app:roomState', s),
   host: {
     start: () => ipcRenderer.invoke('host:start'),

@@ -6,6 +6,7 @@
   "type": "module",
   "main": "src/main/main.js",
   "scripts": {
+    "prestart": "node scripts/name-dev-app.mjs",
     "start": "electron .",
     "test": "node scripts/build-extension.mjs --quiet && node --test \"test/*.test.js\"",
     "dist:mac": "electron-builder --mac --publish never",
