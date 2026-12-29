@@ -1,9 +1,8 @@
-// YouTube inside the extension's player tab: YouTube's own embedded player in
-// an iframe, driven by extension/yt-embed.js running inside that frame. Exposes
-// the same small interface as HtmlPlayer (getState / setPause / seek / setSpeed).
-// The desktop app doesn't use this; it plays YouTube with yt-dlp.
+// YouTube inside Couchline: YouTube's own embedded player in an iframe, driven
+// by yt-embed.js running inside that frame. Exposes the same small interface as
+// HtmlPlayer (getState / setPause / seek / setSpeed).
 const ORIGIN = 'https://www.youtube.com';
-const LOAD_TIMEOUT = 30000; // neither a video nor an ad by then: use a YouTube tab instead
+const LOAD_TIMEOUT = 30000; // neither a video nor an ad by then: play it another way
 
 export function youTubeId(url) {
   try {

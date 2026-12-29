@@ -1,15 +1,17 @@
-// Runs inside YouTube's embedded player when it's in the Couchline player tab.
-// Takes commands from the page (lib/ytembed.js) and reports what the video does.
+// Runs inside YouTube's embedded player when it's in Couchline: the extension's
+// player tab (as a content script) or the app's window (added by main.js).
+// Takes commands from the page (ytembed.js) and reports what the video does.
 // Any other site's YouTube embeds are left alone.
 (() => {
-  const PARENT = `chrome-extension://${chrome.runtime.id}`;
+  const extId = globalThis.chrome?.runtime?.id;
+  const PARENT = extId ? `chrome-extension://${extId}` : 'file://';
   if (window.parent === window || location.ancestorOrigins?.[0] !== PARENT || window.__couchlineEmbed) return;
   window.__couchlineEmbed = true;
 
   const REPORT_MS = 250;
   const GESTURE_MS = 1000;  // play/pause this soon after a click is the viewer's doing
   const RESUME_BUFFER = 3;  // seconds loaded before a stalled video counts as caught up
-  const post = (type, data) => window.parent.postMessage({ couchline: type, ...data }, PARENT);
+  const post = (type, data) => window.parent.postMessage({ couchline: type, ...data }, extId ? PARENT : '*'); // a file:// page can't be named as a target
   const vid = () => document.querySelector('#movie_player video.html5-main-video') || document.querySelector('video');
   const isAd = () => Boolean(document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting'));
 
@@ -94,7 +96,8 @@
     }
     if (!ready && !ad) {
       // Get the video loaded, then hold it until the room says play.
-      if (v.readyState >= 3 && v.currentSrc) {
+      // (The page sends the volume after our first report: starting without it would start muted.)
+      if (v.readyState >= 3 && v.currentSrc && volume) {
         v.pause();
         v.playbackRate = 1;
         ready = true;
@@ -115,7 +118,7 @@
   }
 
   window.addEventListener('message', (e) => {
-    if (e.source !== window.parent || e.origin !== PARENT || e.data?.couchline !== 'cmd') return;
+    if (e.source !== window.parent || (extId && e.origin !== PARENT) || e.data?.couchline !== 'cmd') return;
     const { cmd, arg } = e.data;
     if (cmd === 'volume') { volume = arg; return applyVolume(); }
     if (!video || !ready || ad) return;
@@ -138,12 +141,16 @@
   }
   for (const t of ['pointerdown', 'click']) document.addEventListener(t, (e) => { if (e.isTrusted) lastGesture = Date.now(); }, true);
   // The click that unblocks sound only starts the video; YouTube would also toggle it.
+  // Decided when the button goes down: the room may get it playing before the click ends.
+  let unblocking = false;
   for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     window.addEventListener(t, (e) => {
-      if (!blocked || !e.isTrusted) return;
+      if (!e.isTrusted) return;
+      if (t === 'pointerdown') unblocking = blocked;
+      if (!unblocking) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (t === 'click') play();
+      if (t === 'click') { unblocking = false; play(); }
     }, true);
   }
   document.addEventListener('dblclick', () => post('dblclick'), true);

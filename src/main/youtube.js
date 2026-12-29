@@ -1,8 +1,15 @@
-// Uses yt-dlp to turn a YouTube link into something the built-in player can
-// play: YouTube's HLS playlist (all qualities, the player picks one), or a
-// plain 360p MP4 as a fallback. Each person resolves the link themselves
+// The app plays YouTube in YouTube's own embedded player. This is the backup, for
+// videos that can't be embedded: it uses yt-dlp to turn a YouTube link into
+// something the built-in player can play: YouTube's HLS playlist (all qualities,
+// the player picks one), or a plain 360p MP4. Each person resolves the link themselves
 // because YouTube ties these URLs to the viewer's IP address.
 import { execFile } from 'node:child_process';
+
+// The title, from YouTube's public oEmbed address.
+export async function youTubeTitle(url) {
+  const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(6000) });
+  return r.ok ? String((await r.json()).title || '') : '';
+}
 
 const cache = new Map(); // url -> { at, result }
 const TTL_MS = 30 * 60 * 1000;
@@ -16,7 +23,8 @@ export function resolveYouTube(ytdlpPath, url) {
     execFile(ytdlpPath, ['--no-playlist', '--no-warnings', '-f', format, '--print', '%(protocol)s\t%(manifest_url)s\t%(url)s\t%(title)s', url],
       { timeout: 45000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
       (err, stdout, stderr) => {
-        if (err) return reject(new Error((stderr || err.message).split('\n').filter(Boolean).pop() || 'yt-dlp failed'));
+        if (err && /not a bot/i.test(stderr)) return reject(new Error('YouTube isn\'t letting Couchline fetch this video on your connection right now. Try another video, or try again later.'));
+        if (err) return reject(new Error((stderr || err.message).split('\n').filter(Boolean).pop()?.replace(/^ERROR: (\[\w+\] )?([\w-]{11}: )?/, '') || 'yt-dlp failed'));
         const [protocol, manifestUrl, directUrl, title] = stdout.trim().split('\n').pop().split('\t');
         const hls = protocol.startsWith('m3u8') && manifestUrl && manifestUrl !== 'NA';
         const result = { type: hls ? 'hls' : 'file', src: hls ? manifestUrl : directUrl, title: title === 'NA' ? '' : title };

@@ -7,7 +7,7 @@ import { createRoomServer } from './roomServer.js';
 import { startTunnel } from './tunnel.js';
 import { Mpv } from './mpv.js';
 import { binaryStatus } from './binaries.js';
-import { resolveYouTube } from './youtube.js';
+import { resolveYouTube, youTubeTitle } from './youtube.js';
 import { ensureStremioServer, stopOurStremioServer } from './stremio.js';
 import { setupMenu, updateMenu } from './menu.js';
 import { checkForUpdate, downloadUrl } from './updates.js';
@@ -38,6 +38,9 @@ function getMpv() {
   return mpv;
 }
 
+const YT_EMBED = 'https://www.youtube.com/embed/';
+const ytEmbedScript = fs.readFileSync(path.join(here, '..', 'renderer', 'yt-embed.js'), 'utf8');
+
 function createWindow() {
   const [w, h] = (process.env.COUCHLINE_WINDOW || '1280x780').split('x').map(Number);
   win = new BrowserWindow({
@@ -58,6 +61,14 @@ function createWindow() {
     },
   });
   win.on('close', confirmClose);
+  // YouTube's embedded player runs in a frame: add our script there and nowhere else.
+  win.webContents.on('frame-created', (_e, { frame }) => {
+    frame?.on('dom-ready', () => {
+      if (frame.parent === win?.webContents.mainFrame && frame.url.startsWith(YT_EMBED)) frame.executeJavaScript(ytEmbedScript).catch((e) => log('youtube frame', e.message));
+    });
+  });
+  // This window only ever shows the app's own page.
+  win.webContents.on('will-navigate', (e) => { if (!e.url.startsWith('file:')) e.preventDefault(); });
   win.loadFile(path.join(here, '..', 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 
@@ -123,17 +134,22 @@ ipcMain.handle('host:start', async (e) => {
   const bins = binaryStatus();
   let publicBase = null;
   let tunnelError = null;
+  let linkPending = false;
   if (bins.cloudflared && process.env.COUCHLINE_NO_TUNNEL !== '1') {
     stage('tunnel');
     const t = startTunnel(bins.cloudflared, port, { log: () => {}, onStage: stage });
     mine.tunnel = t;
-    try { publicBase = await t.url; } catch (err) { tunnelError = err.message; t.stop(); mine.tunnel = null; }
+    try {
+      publicBase = await t.url;
+      // Cloudflare sometimes takes minutes to switch a new link on: say when it is.
+      if (!t.isLive()) { linkPending = true; t.live.then(() => { if (room === mine) e.sender.send('host:link-live'); }).catch(() => {}); }
+    } catch (err) { tunnelError = err.message; t.stop(); mine.tunnel = null; }
     // Cancelled (or the app is quitting) while the link was opening.
     if (room !== mine) throw new Error('Cancelled');
   } else if (!bins.cloudflared) {
     tunnelError = 'cloudflared not found, so only this computer can join. Install it with: brew install cloudflared';
   }
-  return { localBase, publicBase, tunnelError, secret: server.secret, hostToken: server.hostToken };
+  return { localBase, publicBase, linkPending, tunnelError, secret: server.secret, hostToken: server.hostToken };
 });
 
 ipcMain.handle('host:stop', () => stopHosting());
@@ -179,6 +195,7 @@ async function checkFromMenu() {
   if (response === 0) openDownload();
 }
 ipcMain.handle('yt:resolve', (_e, url) => resolveYouTube(binaryStatus().ytdlp, String(url)));
+ipcMain.handle('yt:title', (_e, url) => youTubeTitle(String(url)).catch(() => ''));
 ipcMain.handle('stremio:ensure', () => ensureStremioServer({ log }));
 ipcMain.handle('subs:search', (_e, q) => searchTitles(q));
 ipcMain.handle('subs:episodes', (_e, id) => listEpisodes(String(id)));
@@ -206,7 +223,9 @@ function warmUpYtDlp() {
 app.whenReady().then(async () => {
   setTimeout(warmUpYtDlp, 3000);
   if (!app.isPackaged && process.platform === 'darwin' && fs.existsSync(devIcon)) app.dock.setIcon(devIcon);
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' || permission === 'fullscreen'));
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, d) => cb(d.isMainFrame && (permission === 'media' || permission === 'fullscreen')));
+  // YouTube's player wants to know which app it's in; a file:// page sends nothing.
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${YT_EMBED}*`] }, (d, cb) => cb({ requestHeaders: { ...d.requestHeaders, Referer: 'https://github.com/ateebasif/couch-line' } }));
   // The built-in player fetches HLS playlists from Stremio's local server and
   // YouTube, which don't send CORS headers for an app page. Allow them.
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
