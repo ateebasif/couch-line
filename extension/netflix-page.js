@@ -15,6 +15,16 @@
     } catch { return null; }
   }
 
+  // Seconds of video loaded from here on (1e6: up to the end).
+  function ahead(v) {
+    for (let i = 0; i < v.buffered.length; i++) {
+      if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) >= v.currentTime) {
+        return v.buffered.end(i) >= v.duration - 0.5 ? 1e6 : v.buffered.end(i) - v.currentTime;
+      }
+    }
+    return 0;
+  }
+
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data || e.data.__wp !== 'req') return;
     const { id, cmd, arg } = e.data;
@@ -30,7 +40,9 @@
             time: p ? p.getCurrentTime() / 1000 : v.currentTime,
             paused: p ? p.isPaused() : v.paused,
             duration: p ? p.getDuration() / 1000 : v.duration,
-            buffering: !v.paused && v.readyState < 3,
+            // Netflix may pause its own video while it loads, so paused doesn't rule this out.
+            buffering: v.readyState < 3 || v.seeking,
+            ahead: ahead(v),
             ready: Boolean(p) && v.readyState >= 2,
             idle: false,
           };

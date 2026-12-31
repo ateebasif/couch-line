@@ -62,7 +62,7 @@ function snapshot() {
   const { invite, name, status, error, myId, members, media, playback, autoStart, subtitles, chat, clock } = room;
   return {
     joined: Boolean(invite), base: invite?.base, secret: invite?.secret, name, status, error, removedFrom: room.removedFrom, closedFrom: room.closedFrom, myId, members, media,
-    playback, autoStart, subtitles, chat, clockOffset: clock.offset, // the room's whole chat (it keeps up to 500)
+    settings: room.settings || null, waiting: Boolean(room.waiting), playback, autoStart, subtitles, chat, clockOffset: clock.offset, // the room's whole chat (it keeps up to 500)
     youTubeInPlayer: youTubeInPlayer(),
     netflixTab: [...ports].some((p) => p.kind === 'netflix'), // a Netflix tab we can control
     canOpenSide: Boolean(chrome.sidePanel?.open) && !room.pair && ![...ports].some((p) => p.side), // chat beside Netflix
@@ -266,6 +266,7 @@ function connect() {
         room.playback = msg.playback; room.autoStart = Boolean(msg.autoStart); room.chat = msg.chat;
         room.subtitles = msg.subtitles || [];
         room.settings = msg.settings || null;
+        room.waiting = false;
         sampleClock(Date.now() - 1, msg.serverTime);
         lastSentStatus = '';
         syncStatus();
@@ -275,7 +276,7 @@ function connect() {
       case 'pong':
         sampleClock(msg.t, msg.serverTime);
         return emitRaw(msg);
-      case 'settings': room.settings = msg.settings; return emitRaw(msg);
+      case 'settings': room.settings = msg.settings; emitRaw(msg); return emit();
       case 'removed': return leave(REMOVED_MESSAGE);
       case 'members': room.members = msg.members; emitRaw(msg); return emit();
       case 'media':
@@ -283,6 +284,7 @@ function connect() {
         room.subtitles = msg.subtitles || [];
         // New video: forget what each tab reported for the old one; they report again.
         for (const p of ports) p.status = null;
+        room.waiting = false;
         lastSentStatus = '';
         syncStatus();
         emitRaw(msg);
@@ -290,6 +292,8 @@ function connect() {
         return backToPlayer();
       case 'playback':
         room.playback = msg.playback; room.autoStart = Boolean(msg.autoStart);
+        // Paused until someone's video has loaded (skipping meanwhile doesn't end that).
+        if (msg.action !== 'revert') room.waiting = !msg.playback.playing && (msg.reason === 'buffering' || (room.waiting && msg.action === 'seek'));
         emitRaw(msg);
         return emit({ event: 'playback', by: msg.by, action: msg.action });
       case 'subs': room.subtitles = msg.subtitles || []; emitRaw(msg); return emit();

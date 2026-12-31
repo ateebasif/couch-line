@@ -1,7 +1,8 @@
 // End-to-end test of "Watch on Netflix": the player tab turns into Netflix with
 // the room in Chrome's side panel, and back again. Real Chrome (throwaway
 // profile) where www.netflix.com is a local fake page with Netflix's player API.
-//   node test/e2e-netflix.mjs <video.mp4> <out-dir> [tabs]   (tabs: closing your tabs leaves the room)
+//   node test/e2e-netflix.mjs <video.mp4> <out-dir> [tabs|slow]
+//   tabs: closing your tabs leaves the room   slow: a friend whose Netflix keeps loading
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,6 +38,21 @@ const serve = (req, res) => {
   res.end(`<!doctype html><title>Netflix</title><body style="margin:0;background:#000"><div data-uia="video-title">Fake Show</div><video id="v" src="/video.mp4" muted autoplay style="width:100%"></video><script>
     const v = document.getElementById('v');
     const p = { getCurrentTime: () => v.currentTime * 1000, getDuration: () => v.duration * 1000, isPaused: () => v.paused, play: () => v.play(), pause: () => v.pause(), seek: (ms) => { v.currentTime = ms / 1000; } };
+    v.onclick = () => (v.paused ? v.play() : v.pause());
+    // A slow connection: every jump and stall takes a while, and Netflix pauses its own video meanwhile.
+    window.goSlow = (loadMs, siteSaysPaused) => {
+      let paused = v.paused, loading = false, timer;
+      window.seeks = 0;
+      Object.defineProperty(v, 'readyState', { get: () => (loading ? 1 : 4) });
+      const load = (ms, then) => { loading = true; HTMLMediaElement.prototype.pause.call(v); v.dispatchEvent(new Event('waiting')); clearTimeout(timer); timer = setTimeout(() => { then?.(); loading = false; v.dispatchEvent(new Event('canplay')); if (!paused) v.play(); }, ms); };
+      Object.assign(p, {
+        isPaused: () => (siteSaysPaused ? v.paused : paused),
+        play: () => { paused = false; if (!loading) v.play(); }, pause: () => { paused = true; v.pause(); },
+        seek: (ms) => { window.seeks += 1; load(loadMs, () => { v.currentTime = ms / 1000; }); },
+      });
+      window.stall = (ms) => load(ms);
+      v.onclick = () => (paused ? p.play() : p.pause());
+    };
     window.netflix = { appContext: { state: { playerApp: { getAPI: () => ({ videoPlayer: { getAllPlayerSessionIds: () => ['watch-1'], getVideoPlayerBySessionId: () => p } }) } } } };</script>`);
 };
 const nf = https.createServer({ key: fs.readFileSync(`${tmp}/k.pem`), cert: fs.readFileSync(`${tmp}/c.pem`) }, serve);
@@ -116,6 +132,55 @@ try {
     await other.goto('https://www.netflix.com/browse');
     await t.close();
     check('closing it leaves, even with another Netflix tab open', await gone());
+    throw null;
+  }
+
+  // A friend whose Netflix keeps loading must not pause the room, or get stuck jumping.
+  if (part === 'slow') {
+    const byBen = [];
+    host.on('message', (d) => { const m = JSON.parse(d); if (m.type === 'playback' && m.by === 'Ben') byBen.push(m.action); });
+    const t = await browser.newPage();
+    for (const siteSaysPaused of [false, true]) {
+      const how = siteSaysPaused ? 'Netflix says paused' : 'Netflix says playing';
+      say({ type: 'load', url: `https://www.netflix.com/watch/8000005${Number(siteSaysPaused)}`, title: 'Slow Show' });
+      say({ type: 'status', ready: true, watching: true });
+      if (!siteSaysPaused) {
+        await sleep(300);
+        await t.goto(`http://127.0.0.1:${port}/join/${room.secret}`);
+        await t.waitForSelector('#clName');
+        await until(() => t.$eval('#clNote', (e) => /Opens Netflix/.test(e.textContent)));
+        await t.type('#clName', 'Ben');
+        await t.click('#clBtn');
+      }
+      await until(() => t.url().endsWith(`/8000005${Number(siteSaysPaused)}`) && ben().ready && playback.playing, 15000);
+      const apart = () => t.$eval('#v', (v) => v.currentTime).then((x) => x - roomTime());
+      await sleep(1500);
+      await t.evaluate((s) => window.goSlow(3500, s), siteSaysPaused);
+      byBen.length = 0;
+      const notice = () => t.evaluate(() => { const w = document.getElementById('couchline-root').shadowRoot.getElementById('wait'); return w.getClientRects().length ? w.innerText.replace(/\s+/g, ' ') : ''; });
+      await t.evaluate(() => window.stall(4500));
+      check(`${how}: it says what's happening`, await until(async () => /Your video is loading/.test(await notice()), 4000), await notice());
+      if (!siteSaysPaused) await t.screenshot({ path: path.join(outDir, 'nf-waiting.png') });
+      await sleep(3000);
+      check(`${how}: his video loading doesn't press pause for everyone`, byBen.length === 0, byBen.join());
+      check(`${how}: the room carries on by itself`, await until(() => playback.playing, 4000));
+      check(`${how}: then the message goes away`, await until(async () => !(await notice()), 2000), await notice());
+      // The other way round: someone else's video is loading.
+      say({ type: 'status', ready: true, watching: true, buffering: true });
+      check(`${how}: and names who everyone waits for`, await until(async () => /Waiting for Host to load/.test(await notice()), 5000), await notice());
+      say({ type: 'status', ready: true, watching: true, buffering: false });
+      await until(() => playback.playing, 6000);
+      await t.evaluate(() => document.getElementById('couchline-root').shadowRoot.getElementById('resyncBtn').click());
+      await sleep(12000);
+      check(`${how}: resync doesn't leave the room paused`, byBen.length === 0 && playback.playing, `playing: ${playback.playing} ${byBen.join()}`);
+      const seeks = await t.evaluate(() => window.seeks);
+      check(`${how}: it doesn't keep jumping`, seeks <= 3, `${seeks} jumps`);
+      check(`${how}: and is close to the room`, await until(async () => playback.playing && Math.abs(await apart()) < 2.5, 6000), `${(await apart()).toFixed(1)}s`);
+      await t.click('#v');
+      check(`${how}: a real pause still pauses everyone`, await until(() => !playback.playing && byBen.includes('pause'), 3000));
+      await t.click('#v');
+      check(`${how}: and play plays`, await until(() => playback.playing, 4000));
+    }
     throw null;
   }
 
@@ -239,7 +304,7 @@ try {
   check('and gets in sync', await until(async () => Math.abs((await vid()).t - roomTime()) < 0.2, 12000), `${((await vid()).t - roomTime()).toFixed(2)}s`);
   say({ type: 'control', action: 'seek', position: 40 });
   check('host skips, Netflix follows', await until(async () => Math.abs((await vid()).t - roomTime()) < 0.4 && roomTime() > 39, 6000));
-  await tab.$eval('#v', (v) => v.pause());
+  await tab.click('#v'); // Netflix pauses its own video while loading, so only a click or key counts here
   check('Ben pauses in Netflix, the room pauses', await until(() => !playback.playing, 4000));
   await panel.screenshot({ path: path.join(outDir, 'nf-panel.png') }).catch(() => {});
 

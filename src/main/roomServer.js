@@ -383,7 +383,8 @@ export function createRoomServer({ log = () => {} } = {}) {
         else return;
         autoStart = false; // someone took control
         clearTimeout(autoStartFallback);
-        clearBufferPause();
+        // Skipping while everyone waits for someone: keep waiting, or it would never start again.
+        if (msg.action !== 'seek' || !bufferPause) clearBufferPause();
         return broadcast({ type: 'playback', playback, by: me.name, action: msg.action, autoStart });
       }
 

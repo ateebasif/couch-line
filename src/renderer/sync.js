@@ -8,6 +8,7 @@
 
 export const SEEK_THRESHOLD = 2.0;   // seconds off before hard-seeking while playing
 const PAUSED_SEEK_THRESHOLD = 0.5;
+const SLOW_PAUSED_SEEK_THRESHOLD = 1.5; // when a jump means loading again (slowSeeks)
 const NUDGE_THRESHOLD = 0.12;  // start speed-nudging above this
 const NUDGE_DONE = 0.04;       // ...and keep nudging until below this
 const NUDGE_GAIN = 0.25;
@@ -35,10 +36,17 @@ export class SyncEngine {
   // seekThreshold / maxSpeedDelta: players that keep a healthy buffer (the
   // app's built-in one) can afford a quicker jump and a firmer nudge; Netflix
   // and YouTube tabs keep the gentler defaults.
-  constructor({ player, sendControl, clock, now = () => Date.now(), log = () => {}, seekThreshold = SEEK_THRESHOLD, maxSpeedDelta = MAX_SPEED_DELTA }) {
+  constructor({ player, sendControl, clock, now = () => Date.now(), log = () => {}, seekThreshold = SEEK_THRESHOLD, maxSpeedDelta = MAX_SPEED_DELTA, slowSeeks = null }) {
     this.player = player;          // { getState, setPause, seek, setSpeed }
     this.seekThreshold = seekThreshold;
     this.maxSpeedDelta = maxSpeedDelta;
+    // Netflix loads for seconds after every jump, longer on a slow connection:
+    // jump less often, and aim ahead by the time it took last time.
+    // { maxLead: () => seconds }
+    this.slowSeeks = slowSeeks;
+    this.jumps = [];       // when we jumped lately
+    this.lead = 0;         // seconds a jump takes to load
+    this.loadingJump = null; // { at, loading } until the last jump has loaded
     this.sendControl = sendControl; // (action, position) => void
     this.clock = clock;
     this.now = now;
@@ -50,9 +58,36 @@ export class SyncEngine {
     this.lastSeekAt = 0;
   }
 
-  setPlayback(pb) { this.playback = pb; this.lastSeekAt = 0; return this.tick(); }
+  setPlayback(pb) {
+    const before = this.playback && this.expected();
+    this.playback = pb;
+    // A pause or play in place is no reason to jump again.
+    if (!this.slowSeeks || before == null || !pb || Math.abs(this.expected() - before) > this.seekThreshold) { this.lastSeekAt = 0; this.jumps = []; }
+    return this.tick();
+  }
   setReady(ready) { this.ready = ready; if (!ready) this.speed = 1; return ready ? this.tick() : undefined; }
   expected() { return expectedPosition(this.playback, this.clock.now()); }
+
+  // 3s between jumps, or 6, 12, 24… when they keep being needed (slowSeeks).
+  seekGap() {
+    if (!this.slowSeeks) return MIN_SEEK_GAP_MS;
+    this.jumps = this.jumps.filter((t) => this.now() - t < 90000);
+    return Math.min(45000, MIN_SEEK_GAP_MS * 2 ** this.jumps.length);
+  }
+  jump(want) {
+    this.lastSeekAt = this.now();
+    if (!this.slowSeeks) return this.player.seek(want);
+    this.jumps.push(this.lastSeekAt);
+    this.loadingJump = { at: this.lastSeekAt, loading: false };
+    return this.player.seek(this.playback.playing ? want + Math.min(this.lead, this.slowSeeks.maxLead()) : want);
+  }
+  learnLead(st) {
+    const j = this.loadingJump;
+    if (!j) return;
+    const took = this.now() - j.at;
+    if (st.buffering) j.loading = true;
+    else if (j.loading || took > 1500) { this.lead = j.loading ? took / 1000 : 0; this.loadingJump = null; }
+  }
 
   async setSpeed(s) {
     s = Math.round(s * 1000) / 1000;
@@ -65,18 +100,20 @@ export class SyncEngine {
     try {
       const st = await this.player.getState();
       if (!st || st.idle || typeof st.time !== 'number') return;
+      this.learnLead(st);
       const wantPaused = !this.playback.playing;
       if (st.paused !== wantPaused) await this.player.setPause(wantPaused);
       const want = this.expected();
       const diff = want - st.time; // positive = we're behind
       this.lastDiff = diff;
-      const limit = wantPaused ? PAUSED_SEEK_THRESHOLD : this.seekThreshold;
+      const limit = wantPaused ? (this.slowSeeks ? SLOW_PAUSED_SEEK_THRESHOLD : PAUSED_SEEK_THRESHOLD) : this.seekThreshold;
       if (Math.abs(diff) > limit) {
-        if (!st.buffering && this.now() - this.lastSeekAt > MIN_SEEK_GAP_MS) {
-          this.lastSeekAt = this.now();
+        if (!st.buffering && this.now() - this.lastSeekAt > this.seekGap()) {
           this.log(`resync: off by ${diff.toFixed(2)}s, seeking to ${want.toFixed(1)}`);
           await this.setSpeed(1);
-          await this.player.seek(want);
+          await this.jump(want);
+        } else if (this.slowSeeks && !wantPaused && !st.buffering) {
+          await this.setSpeed(1 + Math.sign(diff) * this.maxSpeedDelta); // meanwhile, close the gap by speed
         }
       } else if (!wantPaused && !st.buffering &&
                  (Math.abs(diff) > NUDGE_THRESHOLD || (this.speed !== 1 && Math.abs(diff) > NUDGE_DONE))) {
@@ -113,10 +150,11 @@ export class SyncEngine {
   // "Resync my video": jump straight to where the room is, right now.
   async resync() {
     if (!this.ready || !this.playback) return false;
-    this.lastSeekAt = this.now();
     this.speed = 1;
     await this.player.setSpeed(1); // always: whatever speed the player was left at
-    await this.player.seek(this.expected());
+    // Already there: a jump would only make it load again.
+    const st = this.slowSeeks && await this.player.getState();
+    if (!st || Math.abs(st.time - this.expected()) > 0.3) await this.jump(this.expected());
     await this.player.setPause(!this.playback.playing);
     return true;
   }
