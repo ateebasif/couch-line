@@ -9,6 +9,7 @@
 
   // ---------- per-site adapters ----------
   let selfSeekUntil = 0;
+  let ownSeek = null; // Netflix: our last jump, which can take many seconds to land
   let site;
   if (!IS_YT) {
     // Netflix: talk to netflix-page.js (MAIN world), which uses Netflix's own
@@ -37,7 +38,7 @@
       player: {
         getState: async () => (await call('state')) || { idle: true },
         setPause: (p) => call(p ? 'pause' : 'play'),
-        seek: (t) => { selfSeekUntil = Date.now() + 2500; return call('seek', t); },
+        seek: (t) => { selfSeekUntil = Date.now() + 2500; ownSeek = { t, at: Date.now() }; return call('seek', t); },
         setSpeed: (s) => call('speed', s),
       },
     };
@@ -83,6 +84,7 @@
     player, clock,
     sendControl: (action, position) => send({ type: 'control', action, position }),
     log: (m) => console.debug('[Couchline]', m),
+    slowSeeks: IS_YT ? null : { maxLead: () => (room?.settings?.waitForBuffering === false ? 8 : 2) }, // the room waits after 2s of loading
     maxSpeedDelta: 0.1, // jumping is slow on these sites, so close small gaps by playing a little faster or slower
   });
 
@@ -173,6 +175,22 @@
     send({ type: 'load', url: site.shareUrl(id), title: site.title() });
   }
 
+  // Netflix pauses and plays its own video while it loads (after a jump, or on a
+  // slow connection). Without a click or key just before, that's not the viewer.
+  let lastGesture = 0;
+  let lastLoading = 0;
+  for (const t of ['pointerdown', 'click', 'keydown']) window.addEventListener(t, (e) => { if (e.isTrusted && !host.contains(e.target)) lastGesture = Date.now(); }, true);
+  const bySite = () => !IS_YT && Date.now() - lastGesture > 1000 && (Date.now() - lastLoading < 1500 || Date.now() < selfSeekUntil);
+  // Loaded enough to carry on? A little at a time would stop everyone again at once.
+  let loadedSince = 0;
+  async function checkLoading() {
+    const st = await player.getState();
+    if (!st || st.idle) return;
+    if (st.buffering) { lastLoading = Date.now(); loadedSince = 0; buffering = true; }
+    else if (buffering) { loadedSince ||= Date.now(); if (st.ahead >= 4 || Date.now() - loadedSince > 5000) buffering = false; }
+    sendStatus();
+  }
+
   // ---------- video element events (user actions in the site's own player) ----------
   let video = null;
   function bindVideo() {
@@ -181,15 +199,19 @@
     video = v;
     if (!v) return;
     const mine = () => ready && isOurTitle() && !site.isAd();
-    v.addEventListener('play', () => { if (mine()) engine.onLocalPause(false); });
+    v.addEventListener('play', () => { if (mine() && !bySite()) engine.onLocalPause(false); });
     // Chrome itself pauses muted videos in hidden tabs: that isn't you pausing for everyone.
-    v.addEventListener('pause', () => { if (mine() && !(document.hidden && v.muted)) engine.onLocalPause(true); });
+    v.addEventListener('pause', () => { if (mine() && !(document.hidden && v.muted) && !bySite()) engine.onLocalPause(true); });
     v.addEventListener('seeked', async () => {
       if (!mine() || Date.now() < selfSeekUntil) return;
       const s = await player.getState();
-      if (typeof s.time === 'number') engine.onLocalSeek(s.time);
+      if (typeof s.time !== 'number') return;
+      const ours = ownSeek && lastGesture < ownSeek.at && Date.now() - ownSeek.at < 60000 && Math.abs(s.time - ownSeek.t) < 3;
+      ownSeek = null;
+      if (!ours) engine.onLocalSeek(s.time);
     });
-    v.addEventListener('waiting', () => { buffering = true; sendStatus(); });
+    v.addEventListener('waiting', () => { buffering = true; lastLoading = Date.now(); sendStatus(); });
+    if (!IS_YT) return; // checkLoading says when it's over
     v.addEventListener('playing', () => { buffering = false; sendStatus(); });
     v.addEventListener('canplay', () => { buffering = false; sendStatus(); });
   }
@@ -214,6 +236,7 @@
     const ad = site.isAd();
     if (ad !== wasAd) { wasAd = ad; if (ad) setReady(false); sendStatus(); render(); }
     if (!isOurTitle() || ad) return;
+    if (!IS_YT) await checkLoading();
     if (!ready) {
       const st = await player.getState();
       if (st?.ready) setReady(true);
@@ -278,7 +301,13 @@
       .send { width: 36px; border-radius: 10px; background: linear-gradient(135deg,#8b5cf6,#ec4899); color: #fff; }
       .toast { position: absolute; right: 0; top: 46px; white-space: nowrap; padding: 8px 12px; border-radius: 999px;
         background: rgba(18,18,26,.9); border: 1px solid rgba(255,255,255,.12); font-size: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+      .wait { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100vw - 40px)); padding: 12px 18px;
+        border-radius: 16px; background: rgba(18,18,26,.92); border: 1px solid rgba(251,191,36,.45); box-shadow: 0 12px 40px rgba(0,0,0,.6);
+        text-align: center; pointer-events: none; }
+      .wait b { display: block; font-size: 15px; font-weight: 700; }
+      .wait span { font-size: 12px; color: #c9c9d4; }
     </style>
+    <div class="wait hidden" id="wait" role="status"><b id="waitWho"></b><span id="waitHint"></span></div>
     <button class="pill" id="pill" title="Couchline">
       <span class="logo"><svg class="cl-mark" viewBox="214 300 596 440" width="17" height="13" aria-hidden="true"><defs><mask id="clcut1"><rect width="1024" height="1024" fill="#fff"/><path d="M 478 392 C 478 376 494 367 508 375 L 572 418 C 584 426 584 444 572 452 L 508 495 C 494 503 478 494 478 478 Z" fill="#000"/></mask></defs><g fill="#fff" mask="url(#clcut1)"><rect x="302" y="318" width="420" height="250" rx="78"/><rect x="226" y="462" width="124" height="214" rx="62"/><rect x="674" y="462" width="124" height="214" rx="62"/><rect x="318" y="560" width="388" height="116" rx="34"/><rect x="268" y="660" width="44" height="66" rx="18"/><rect x="712" y="660" width="44" height="66" rx="18"/></g></svg></span>
       <span id="pillText">Couchline</span><span class="dot" id="pillDot"></span><span class="badge hidden" id="unread"></span>
@@ -337,6 +366,20 @@
     toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 3500);
   }
 
+  // Why the video stopped, on the video itself: the sidebar may be hidden.
+  let waitingFor = [];
+  function renderWaiting() {
+    const show = inRoom() && Boolean(room.waiting) && Boolean(isOurTitle());
+    $('wait').classList.toggle('hidden', !show);
+    if (!show) { waitingFor = []; return; }
+    const slow = room.members.filter((m) => m.watching && m.buffering);
+    if (slow.length) waitingFor = slow;
+    const me = waitingFor.some((m) => m.id === room.myId);
+    const names = waitingFor.filter((m) => m.id !== room.myId).map((m) => m.name);
+    $('waitWho').textContent = me ? 'Your video is loading' : `Waiting for ${names.join(' and ') || 'everyone'} to load…`;
+    $('waitHint').textContent = me ? 'Everyone is waiting for you. It starts again by itself.' : 'No need to press play. It starts again by itself.';
+  }
+
   function scrollChat() { const c = $('chat'); c.scrollTop = c.scrollHeight; }
 
   let lastChatId = 0;   // newest message already shown in the panel
@@ -351,6 +394,7 @@
     wasJoined = joined;
     // Not in a room: stay out of the way completely.
     host.style.display = joined || goodbye ? '' : 'none';
+    renderWaiting();
     const connected = inRoom();
     $('card').classList.toggle('hidden', !expanded);
     $('pill').classList.toggle('hidden', expanded);

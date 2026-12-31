@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { createRoomServer } from './roomServer.js';
 import { startTunnel } from './tunnel.js';
+import { startRelay, RELAY_URL } from './relay.js';
 import { Mpv } from './mpv.js';
 import { binaryStatus } from './binaries.js';
 import { resolveYouTube, youTubeTitle } from './youtube.js';
@@ -26,7 +27,7 @@ if (FAKE_MEDIA) {
 const log = (...a) => console.log('[couchline]', ...a);
 
 let win = null;
-let room = null;    // { server, tunnel }
+let room = null;    // { server, relay, tunnel }
 let mpv = null;
 
 function getMpv() {
@@ -92,10 +93,10 @@ async function stopHosting() {
   if (!room) return;
   const r = room;
   room = null;
-  // Tell everyone the room is closing first, while the tunnel can still carry
-  // that message to them, then shut the tunnel.
+  // Tell everyone the room is closing first, while its links can still carry
+  // that message to them, then shut the links.
   await r.server.close().catch(() => {});
-  if (r.tunnel) { await new Promise((res) => setTimeout(res, 400)); r.tunnel.stop(); }
+  if (r.relay || r.tunnel) { await new Promise((res) => setTimeout(res, 400)); r.relay?.stop(); r.tunnel?.stop(); }
 }
 
 ipcMain.handle('app:binaries', () => binaryStatus());
@@ -107,7 +108,7 @@ ipcMain.handle('app:openInChrome', async (_e, url) => {
   let u;
   try { u = new URL(String(url)); } catch { return false; }
   const invite = /^\/join\/[\w-]+$/.test(u.pathname) &&
-    ((u.protocol === 'https:' && u.hostname.endsWith('.trycloudflare.com')) || (u.protocol === 'http:' && u.hostname === '127.0.0.1'));
+    ((u.protocol === 'https:' && (u.origin === RELAY_URL || u.hostname.endsWith('.trycloudflare.com'))) || (u.protocol === 'http:' && u.hostname === '127.0.0.1'));
   if (!invite) return false;
   const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, (err) => resolve(!err)));
   let opened = false;
@@ -128,26 +129,48 @@ ipcMain.handle('host:start', async (e) => {
   stage('server');
   const server = createRoomServer({ log });
   const port = await server.listen();
-  const mine = { server, tunnel: null };
+  const mine = { server, relay: null, tunnel: null };
   room = mine;
   const localBase = `http://127.0.0.1:${port}`;
   const bins = binaryStatus();
+  const useTunnel = process.env.COUCHLINE_NO_TUNNEL !== '1';
+  // Tests only: another link server, never in an installed app.
+  const relayUrl = (!app.isPackaged && process.env.COUCHLINE_RELAY_URL) || (useTunnel ? RELAY_URL : null);
   let publicBase = null;
   let tunnelError = null;
   let linkPending = false;
-  if (bins.cloudflared && process.env.COUCHLINE_NO_TUNNEL !== '1') {
-    stage('tunnel');
-    const t = startTunnel(bins.cloudflared, port, { log: () => {}, onStage: stage });
-    mine.tunnel = t;
+  const gone = () => room !== mine; // cancelled, or the app is quitting
+
+  // Both at once. Couchline's own link works straight away; the Cloudflare link
+  // carries the host's own video, and is the invite link if ours can't be reached.
+  if (relayUrl || (bins.cloudflared && useTunnel)) stage('tunnel');
+  const relay = relayUrl ? startRelay(relayUrl, port, server.secret, { log }) : null;
+  const tunnel = bins.cloudflared && useTunnel ? startTunnel(bins.cloudflared, port, { log: () => {}, onStage: (s) => { if (!publicBase) stage(s); } }) : null;
+  mine.relay = relay;
+  mine.tunnel = tunnel;
+  tunnel?.url.catch(() => {}); // handled below, whichever way it goes
+  if (relay) {
+    try { publicBase = await relay.url; } catch (err) { log('link server:', err.message); mine.relay = null; }
+    if (gone()) throw new Error('Cancelled');
+  }
+  if (publicBase) {
+    if (useTunnel) server.setVideoLink(tunnel ? 'pending' : 'off');
+    else relay.setVideo(localBase); // tests
+    tunnel?.url.then(async (link) => {
+      if (!tunnel.isLive()) await tunnel.live;
+      if (gone()) return;
+      relay.setVideo(link);
+      server.setVideoLink('ok');
+    }).catch((err) => { log('video link:', err.message); if (!gone()) server.setVideoLink('off'); });
+  } else if (tunnel) {
     try {
-      publicBase = await t.url;
+      publicBase = await tunnel.url;
       // Cloudflare sometimes takes minutes to switch a new link on: say when it is.
-      if (!t.isLive()) { linkPending = true; t.live.then(() => { if (room === mine) e.sender.send('host:link-live'); }).catch(() => {}); }
-    } catch (err) { tunnelError = err.message; t.stop(); mine.tunnel = null; }
-    // Cancelled (or the app is quitting) while the link was opening.
-    if (room !== mine) throw new Error('Cancelled');
+      if (!tunnel.isLive()) { linkPending = true; tunnel.live.then(() => { if (!gone()) e.sender.send('host:link-live'); }).catch(() => {}); }
+    } catch (err) { tunnelError = err.message; tunnel.stop(); mine.tunnel = null; }
+    if (gone()) throw new Error('Cancelled');
   } else if (!bins.cloudflared) {
-    tunnelError = 'cloudflared not found, so only this computer can join. Install it with: brew install cloudflared';
+    tunnelError = 'Couldn\'t reach Couchline\'s link server, so only this computer can join. Check your internet connection and host again.';
   }
   return { localBase, publicBase, linkPending, tunnelError, secret: server.secret, hostToken: server.hostToken };
 });

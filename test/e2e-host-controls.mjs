@@ -90,6 +90,7 @@ try {
     await click(host, '#hostBtn');
     await until(async () => (await text(host, 'inviteLink')).includes('/join/'));
     const invite = await text(host, 'inviteLink');
+    if (process.env.COUCHLINE_RELAY_URL) check('the invite link is the link server\'s', invite.startsWith(process.env.COUCHLINE_RELAY_URL), invite);
     const joinAna = async () => {
       await ana.$eval('#name', (e) => { e.value = 'Ana'; });
       await ana.$eval('#inviteInput', (e, v) => { e.value = v; }, invite);

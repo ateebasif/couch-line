@@ -108,3 +108,44 @@ test('engine options: quicker jump and firmer nudge for buffered players', async
   player.time = 10; await quick.setPlayback(pb(10.5));
   assert.ok(player.speed > 1.05 && player.speed <= 1.08, `speed ${player.speed}`);
 });
+
+// A player like Netflix on a slow connection: every jump takes `loadMs` to load.
+async function watchSlowly({ loadMs, maxLead, seconds, behind }) {
+  const t = { now: 100_000 };
+  const clock = new Clock(() => t.now);
+  const p = { time: 100 - behind, paused: false, speed: 1, seeks: 0, loadedAt: 0 };
+  const player = {
+    getState: async () => ({ time: p.time, paused: p.paused, buffering: t.now < p.loadedAt, idle: false }),
+    setPause: async (v) => { p.paused = v; }, setSpeed: async (s) => { p.speed = s; },
+    seek: async (x) => { p.seeks += 1; p.time = x; p.loadedAt = t.now + loadMs; },
+  };
+  const engine = new SyncEngine({ player, clock, now: () => t.now, sendControl: () => {}, maxSpeedDelta: 0.1, slowSeeks: { maxLead: () => maxLead } });
+  engine.ready = true;
+  await engine.setPlayback({ playing: true, position: 100, updatedAt: t.now });
+  for (let i = 0; i < seconds * 2; i++) {
+    t.now += 500;
+    if (!p.paused && t.now >= p.loadedAt) p.time += 0.5 * p.speed;
+    await engine.tick();
+  }
+  return { p, engine, t, drift: Math.abs(engine.expected() - p.time) };
+}
+
+test('slow to load after a jump: catches up without jumping over and over', async () => {
+  for (const loadMs of [1000, 4000, 7000]) {
+    const { p, drift } = await watchSlowly({ loadMs, maxLead: 8, seconds: 60, behind: 10 });
+    assert.ok(p.seeks <= 2, `${loadMs}ms: ${p.seeks} jumps`);
+    assert.ok(drift < 0.3, `${loadMs}ms: ${drift.toFixed(2)}s off`);
+  }
+});
+
+test('slow to load: pausing and playing in place is no reason to jump, a real skip is', async () => {
+  const { p, engine, t } = await watchSlowly({ loadMs: 4000, maxLead: 2, seconds: 60, behind: 10 });
+  const seeks = p.seeks;
+  p.time -= 1; // a bit behind
+  const position = engine.expected();
+  await engine.setPlayback({ playing: false, position, updatedAt: t.now });
+  await engine.setPlayback({ playing: true, position, updatedAt: t.now });
+  assert.equal(p.seeks, seeks);
+  await engine.setPlayback({ playing: true, position: 900, updatedAt: t.now });
+  assert.equal(p.seeks, seeks + 1);
+});

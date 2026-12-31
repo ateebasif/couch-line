@@ -1,7 +1,10 @@
 // End-to-end test of Stremio in the extension: real Chrome (throwaway profile),
 // the real Stremio streaming server on this Mac, and a pretend host sharing it.
 // Then the same room moves to YouTube and back, as a real evening would.
-//   node test/e2e-stremio.mjs <video.mp4> [public]   (public: the friend joins over a real Cloudflare link)
+//   node test/e2e-stremio.mjs <video.mp4> [public | relay | relay-public]
+//   public: the friend joins over a real Cloudflare link
+//   relay: joins through our link server (run here), which sends them to the host for the video;
+//   relay-public: the same, with the video over a real Cloudflare link
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -12,6 +15,8 @@ import WebSocket from 'ws';
 import { createRoomServer } from '../src/main/roomServer.js';
 import { findBinary } from '../src/main/binaries.js';
 import { startTunnel } from '../src/main/tunnel.js';
+import { startRelay } from '../src/main/relay.js';
+import { createRelay } from '../relay/server.js';
 import { ensureStremioServer, stopOurStremioServer } from '../src/main/stremio.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,6 +47,7 @@ host.on('message', (d) => {
   const m = JSON.parse(d);
   if (m.type === 'members') members = m.members;
   if (m.playback) playback = m.playback;
+  if (m.reason === 'buffering') console.log(`  room ${m.action === 'pause' ? 'waits for buffering' : 'carries on'} at ${m.playback.position.toFixed(1)}s`);
   if (m.type === 'media') { media = m.media; say({ type: 'status', ready: true, watching: true }); }
 });
 const ben = () => members.find((m) => m.name === 'Ben') || {};
@@ -50,7 +56,21 @@ const roomTime = () => playback.position + (playback.playing ? Math.max(0, Date.
 let browser, tunnel;
 try {
   let base = `http://127.0.0.1:${port}`;
-  if (how === 'public') { tunnel = startTunnel(process.env.CLOUDFLARED || findBinary('cloudflared'), port); base = await tunnel.url; }
+  if (/public/.test(how)) { tunnel = startTunnel(process.env.CLOUDFLARED || findBinary('cloudflared'), port);
+    base = await tunnel.url;
+    if (!tunnel.isLive()) { console.log('waiting for Cloudflare to switch the link on…'); await tunnel.live; }
+    const t0 = Date.now();
+    const seen = await fetch(`${base}/api/room/${room.secret}`).then((r) => r.status, (e) => e.cause?.code || e.message);
+    console.log(`the Cloudflare link answers: ${seen} in ${Date.now() - t0}ms`);
+  }
+  if (/relay/.test(how)) {
+    const videoFrom = base;
+    const relay = createRelay({ videoLink: /^http/ });
+    const link = startRelay(`http://127.0.0.1:${await relay.listen()}`, port, room.secret);
+    base = await link.url;
+    link.setVideo(videoFrom);
+    check('the video comes straight from the host, not the link server', true, videoFrom);
+  }
   const s = await ensureStremioServer({ log: console.log });
   check('Stremio\'s streaming server starts with Stremio closed', s.running, s.error || '');
   browser = await puppeteer.launch({
@@ -79,6 +99,8 @@ try {
   check('Stremio plays inside the Couchline tab', await until(playing, 40000), JSON.stringify(await v()));
   await sleep(5000);
   check('in sync', await until(async () => (await gap()) < 0.3, 8000), `${(await gap()).toFixed(2)}s`);
+  // Over a slow link the room may be waiting for buffering, when this button means play.
+  await until(async () => playback.playing && !(await v()).paused, 30000);
   await p.click('#playBtn');
   check('the friend\'s pause reaches the room', await until(() => !playback.playing, 5000));
   say({ type: 'control', action: 'seek', position: 20 });
