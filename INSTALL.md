@@ -37,7 +37,7 @@ You can install both. Joining a room only needs one of them.
 
 ### Join a room
 
-1. Get the **invite link** from whoever is hosting. It looks like `https://something.trycloudflare.com/join/abc123`.
+1. Get the **invite link** from whoever is hosting. It looks like `https://watch.couchline.app/join/abc123`.
 2. In Couchline, paste it into **Join a room**, type your name and click **Join**.
 3. That's it. The video starts by itself once everyone has it loaded. Anyone can play, pause or skip, and everyone follows.
 

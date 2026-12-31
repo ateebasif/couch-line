@@ -156,25 +156,30 @@ node test/e2e-menu.mjs <out-dir>                          # menu bar, settings a
 python3 test/e2e/full.py <dir-with-test.mp4>              # full end-to-end over the internet: installed app hosts, a 2nd app + the extension join via the public link (23 checks)
 ```
 
-## How it connects (no server needed)
+## How it connects
 
-The room runs **inside the host's app**. The app opens a free Cloudflare quick tunnel: an *outgoing* connection from the host's computer to Cloudflare, which gives a public `https://….trycloudflare.com` address. Friends connect to that address and Cloudflare passes everything through the tunnel to the host. So friends can be on any network, anywhere; there's no port forwarding, no shared Wi-Fi and no VPS.
+The room runs **inside the host's app**. Two outgoing connections let friends reach it, so there's no port forwarding and no shared Wi-Fi:
+
+- **Couchline's link server** (`https://watch.couchline.app`, code in [relay/](relay/server.js)) gives the room its invite link and passes messages between friends and the host's app. It keeps no messages and never carries video.
+- **A free Cloudflare quick tunnel** carries the host's own (Stremio) video. If the link server can't be reached when a room starts, the tunnel's address is the invite link instead.
 
 | What | Path | Limited by |
 |---|---|---|
-| Room, chat, play/pause | friend ⇄ Cloudflare ⇄ host's app | latency (usually under 0.3s) |
+| Room, chat, play/pause | friend ⇄ link server ⇄ host's app | latency to the link server |
 | Shared Stremio video | host's Stremio → host's app → Cloudflare → friend | host's upload and the friend's download (lower **Quality for friends** if needed) |
-| YouTube / Netflix | each person straight from YouTube / Netflix | each person's own connection (only sync messages go through the host) |
+| YouTube / Netflix | each person straight from YouTube / Netflix | each person's own connection |
 | Voice | person ⇄ person directly (WebRTC) | some networks (phone hotspots, strict office/carrier NAT) can't connect directly |
 
-**Would a VPS help?** Not for video: shared streams come from the host's own Stremio either way. A small server would only help two things: a **relay (TURN) for voice** when two networks can't connect directly, and a **fixed room address** instead of a new tunnel link each time. Neither is needed to start; the People list says "Voice can't connect" if it happens.
+A new Cloudflare address sometimes takes minutes to start working. The invite link isn't affected; a Stremio video loads for friends by itself once the address works.
+
+**Running the link server:** `docker build -f relay/Dockerfile -t couchline-relay .` from this folder, then run it behind an HTTPS proxy that sets `X-Forwarded-For` (port 8080, health check at `/health`). Limits per person, room and server are at the top of `relay/server.js`.
 
 **Testing from another network:** `npm run remote-friend -- <invite-link>` joins a room from any computer and checks joining, chat, latency, staying connected and whether the shared video downloads faster than it plays. On GitHub, **Actions → Remote friend test → Run workflow** does the same from a Windows, Mac or Linux machine in a data centre.
 
 ## How it works
 
 ```
-Host app ── room server (WebSocket: state, chat, voice signalling) ── Cloudflare quick tunnel ── friends' apps / extensions
+Host app ── room server (WebSocket: state, chat, voice signalling) ── link server ── friends' apps / extensions
    │            └─ /media/<secret>/<n>/… → proxies the host's Stremio (incl. its HLS converter)
    └─ built-in player (<video> + hls.js) ◄── sync engine ──► every other player (app or Netflix tab)
 ```
@@ -186,7 +191,8 @@ Host app ── room server (WebSocket: state, chat, voice signalling) ── Cl
 | `src/main/stremio.js` | Starts Stremio's streaming server if Stremio isn't open |
 | `src/main/subtitles.js` | Subtitle search (Cinemeta + OpenSubtitles) and download |
 | `src/renderer/subs.js` | Subtitle parsing, drawing, CC menu, search window |
-| `src/main/tunnel.js` | Cloudflare quick tunnel |
+| `src/main/relay.js`, `relay/server.js` | Invite links: the app's side, and the link server |
+| `src/main/tunnel.js` | Cloudflare quick tunnel (the host's video) |
 | `src/renderer/player.js` | Built-in player (video element + hls.js) |
 | `src/renderer/ytembed.js` | YouTube's embedded player in the app and the extension (`src/renderer/yt-embed.js` runs inside its frame) |
 | `src/renderer/sync.js` | Clock sync and drift correction (shared with the extension) |

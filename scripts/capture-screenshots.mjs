@@ -53,7 +53,7 @@ try {
   const u = new URL(invite);
   const key = u.pathname.split('/').pop();
   const dress = () => page.evaluate(() => {
-    document.getElementById('inviteLink').textContent = 'https://cozy-sofa-night.trycloudflare.com/join/k3Rm8xQe2vLp';
+    document.getElementById('inviteLink').textContent = 'https://watch.couchline.app/join/k3Rm8xQe2vLp';
     document.getElementById('tunnelNote').textContent = 'Works while your app stays open.';
   });
   await dress();

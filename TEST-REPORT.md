@@ -1,3 +1,32 @@
+# Couchline test report: link server (not released), 31 Dec 2026
+
+Rooms get their invite link from our own server (`relay/`), so it works straight away. Tested with the server running on this Mac, not on the VPS yet.
+
+| Suite | Result |
+|---|---|
+| `npm test` (9 new for the link server: abuse, takeover, limits, reconnects, late video link) | 37/37 |
+| `e2e-app-youtube.mjs`, joined through the link server | 12/12 |
+| `e2e-host-controls.mjs` app, through the link server / without it | 32/32, 31/31 |
+| `e2e-stremio.mjs` relay (video straight from this Mac) | 9/9 |
+| `e2e-stremio.mjs` relay-public (video over a real Cloudflare link) | 9/9 twice; an earlier run 8/9, most likely the test clicking while the room waited for buffering (it now waits) |
+| `e2e-stremio.mjs` public (Cloudflare only) | 8/8 |
+| `e2e-netflix.mjs`, `e2e-extension.mjs` | 50/50, all pass |
+| Load: 60 rooms, 180 friends | 64 MB, answers in under 30 ms |
+
+---
+
+# Couchline test report: 0.4.2, 30 Dec 2026
+
+Netflix with a friend whose video keeps loading: it no longer pauses the room or jumps over and over. Checked with a fake, deliberately slow Netflix page, not with the real one.
+
+| Suite | Result |
+|---|---|
+| `npm test` | 28/28 |
+| `e2e-netflix.mjs` (fake Netflix page) | 50/50, tabs 8/8, slow 20/20 |
+| `e2e-extension.mjs`, `e2e-host-controls.mjs` netflix, `e2e-youtube.mjs` tabs | all pass, 6/6, 9/9 |
+
+---
+
 # Couchline test report: 0.4.1, 29 Dec 2026
 
 The app now plays YouTube in YouTube's own player (yt-dlp was refused with "confirm you're not a bot"), and says so when Cloudflare is slow to switch a new invite link on.
