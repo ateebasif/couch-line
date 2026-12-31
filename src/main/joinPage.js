@@ -3,6 +3,16 @@
 // gets instructions for the app.
 export const JOIN_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Join on Couchline</title>
+<meta name="robots" content="noindex">
+<meta name="description" content="Open the link to join the room.">
+<meta property="og:title" content="You're invited to watch together">
+<meta property="og:description" content="Open the link to join the room on Couchline.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Couchline">
+<meta property="og:image" content="https://couchline.app/share-invite.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; box-sizing: border-box;
