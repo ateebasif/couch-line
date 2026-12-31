@@ -77,6 +77,7 @@ test('relay: a wrong link, and a closed room', async (t) => {
 test('relay: the invite page is ours, whatever a host sends', async (t) => {
   const { base, api } = await setup(t);
   const page = await api('/join/anything-at-all');
+  assert.match(await page.clone().text(), /property="og:image" content="https:\/\/couchline\.app\/share-invite\.jpg"/); // the preview in WhatsApp and others
   assert.match(await page.text(), /invited to watch together/);
   assert.equal(page.headers.get('x-frame-options'), 'DENY');
   // A made-up host that answers with whatever it likes.
