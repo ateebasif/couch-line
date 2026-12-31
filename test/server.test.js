@@ -177,10 +177,13 @@ test('room exists check + pause for anyone buffering', async (t) => {
   assert.equal(paused.playback.playing, false);
   const waitMsg = await host.next('chat', (m) => m.system && /Waiting for Ana/.test(m.text));
   assert.ok(waitMsg);
+  // Someone skips meanwhile: still waiting, and it still starts again by itself.
+  host.send({ type: 'control', action: 'seek', position: 50 });
+  await host.next('playback', (m) => m.action === 'seek' && m.playback.position === 50 && !m.playback.playing);
   ana.send({ type: 'status', ready: true, buffering: false, watching: true });
   const resumed = await host.next('playback', (m) => m.reason === 'buffering' && m.action === 'play');
   assert.equal(resumed.playback.playing, true);
-  assert.equal(resumed.playback.position, paused.playback.position, 'resumes from where it paused');
+  assert.equal(resumed.playback.position, 50, 'resumes from where they skipped to');
 
   // Anyone can turn it off; then stalls don't pause the room.
   ana.send({ type: 'settings', waitForBuffering: false });

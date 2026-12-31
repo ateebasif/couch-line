@@ -11,6 +11,7 @@
   "host_permissions": [
     "https://*.strem.io/*",
     "https://*.trycloudflare.com/*",
+    "https://watch.couchline.app/*",
     "https://www.youtube.com/*"
   ],
   "background": {
@@ -68,7 +69,8 @@
       "matches": [
         "http://127.0.0.1/join/*",
         "http://localhost/join/*",
-        "https://*.trycloudflare.com/join/*"
+        "https://*.trycloudflare.com/join/*",
+        "https://watch.couchline.app/join/*"
       ],
       "js": [
         "join.js"

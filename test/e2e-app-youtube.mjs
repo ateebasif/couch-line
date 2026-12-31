@@ -46,6 +46,7 @@ try {
   await host.evaluate(() => { document.getElementById('name').value = 'Host'; document.getElementById('hostBtn').click(); });
   let invite;
   await until(async () => { invite = await text(host, 'inviteLink'); return /\/join\//.test(invite); });
+  if (process.env.COUCHLINE_RELAY_URL) check('the invite link is the link server\'s', invite.startsWith(process.env.COUCHLINE_RELAY_URL), invite);
   await ana.evaluate((l) => { document.getElementById('name').value = 'Ana'; document.getElementById('inviteInput').value = l; document.getElementById('joinBtn').click(); }, invite);
   chrome = await puppeteer.launch({
     executablePath: CHROME, headless: 'new', pipe: true, defaultViewport: { width: 1100, height: 680 }, userDataDir: tmp('cl-chrome-appyt-'),

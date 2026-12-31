@@ -11,7 +11,7 @@ const wp = window.wp;
 
 const state = {
   ws: null,
-  base: null,        // room server origin, e.g. https://x.trycloudflare.com
+  base: null,        // room server origin, e.g. https://watch.couchline.app
   secret: null,
   hostToken: null,
   inviteLink: null,
@@ -1177,7 +1177,7 @@ $('joinBtn').onclick = async () => {
   state.secret = inv.secret;
   state.hostToken = null;
   boot.show('Joining the room', [
-    { id: 'connect', text: `Reaching ${new URL(inv.base).hostname.split('.')[0]}…` },
+    { id: 'connect', text: 'Reaching the room…' },
     { id: 'sync', text: 'Syncing with everyone' },
   ], { onCancel: () => leaveRoom() });
   boot.step('connect');
